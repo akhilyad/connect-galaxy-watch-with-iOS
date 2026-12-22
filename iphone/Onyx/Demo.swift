@@ -1,0 +1,34 @@
+#if DEBUG
+import Foundation
+
+/// Made-up data for screenshots: launch with -demo good|trouble and -screen link|alerts|health|repair|hello|pair.
+@MainActor
+enum Demo {
+    private static func argument(_ name: String) -> String? {
+        let a = ProcessInfo.processInfo.arguments
+        return a.firstIndex(of: name).flatMap { a.indices.contains($0 + 1) ? a[$0 + 1] : nil }
+    }
+    static let mode = argument("-demo")
+    static let screen = argument("-screen")
+    static var isOn: Bool { mode != nil }
+
+    static var status: WatchStatus {
+        var s = WatchStatus()
+        s.app = "0.1.20"; s.model = "SM-L310"; s.battery = 72; s.clock = .now; s.received = .now; s.utcOffset = TimeZone.current.secondsFromGMT()
+        s.alertsOn = true; s.callAudio = mode != "trouble"; s.media = true; s.shownOnWatch = mode != "trouble"
+        s.lastAlert = .now - 240; s.lastCall = .now - 7200; s.lastMedia = .now - 1500; s.lastHeart = .now - 420; s.lastSteps = .now - 600
+        return s
+    }
+
+    static var channels: [Channel]? { isOn ? Channel.all(status, connected: true, version: 2) : nil }
+
+    static func fill(_ m: AppModel) {
+        m.onboarded = screen != "hello" && screen != "pair"
+        if m.onboarded { m.watch.demo(status, apps: [("net.whatsapp.WhatsApp", "WhatsApp"), ("com.apple.MobileSMS", "Messages"), ("com.apple.mobilemail", "Mail")].map { SeenApp(id: $0.0, name: $0.1) }) }
+        let hourly = (7...17).map { h in let b = 64 + Double((h * 37) % 23); return HourHeart(hour: h, low: b - 7, average: b, high: b + 12 + Double((h * 13) % 17)) }
+        let history = [("message", "shown", 4), ("message", "shown", 31), ("call", "phoneapp", 120), ("alert", "quiet", 170), ("missed", "shown", 240)]
+            .map { LogRecord(t: .route, id: "\($0.2)", at: .now - Double($0.2) * 60, kind: $0.0, outcome: mode == "trouble" ? "blocked" : $0.1) }
+        m.demo(heart: HeartReading(date: .now - 420, bpm: 71), hourly: hourly, steps: 6284, history: history)
+    }
+}
+#endif

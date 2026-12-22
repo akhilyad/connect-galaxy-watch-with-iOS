@@ -1,0 +1,55 @@
+name: Onyx
+options:
+  bundleIdPrefix: app.watchlink
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "1"
+targets:
+  Onyx:
+    type: application
+    platform: iOS
+    sources: [Onyx]
+    info:
+      path: Onyx/Info.plist
+      properties:
+        CFBundleDisplayName: Onyx
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIBackgroundModes: [bluetooth-central]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSBluetoothAlwaysUsageDescription: "Onyx connects to your Galaxy Watch over Bluetooth."
+        NSContactsUsageDescription: "Names and numbers go only to your watch, so you can call someone back from it."
+        NSHealthUpdateUsageDescription: "Onyx saves heart rate and steps from your watch to Apple Health."
+        NSHealthShareUsageDescription: "Onyx does not read your health data. It only adds readings from your watch."
+    entitlements:
+      path: Onyx/Onyx.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.watchlink.Onyx
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  OnyxTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [OnyxTests]
+    dependencies:
+      - target: Onyx
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Onyx:
+    build:
+      targets:
+        Onyx: all
+    test:
+      targets: [OnyxTests]

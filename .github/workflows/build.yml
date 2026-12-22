@@ -1,0 +1,96 @@
+name: Build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults: { run: { working-directory: watch } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17", cache: gradle }   # Maven Central limits how often it can be asked
+      - run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: watch-app
+          path: watch/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 40
+    defaults: { run: { working-directory: iphone } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen generate
+      - name: Unit tests
+        run: |
+          set -euo pipefail
+          SIM=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r,l in sorted(d.items(), reverse=True) if "iOS" in r for x in l if x["name"].startswith("iPhone")))')
+          xcodebuild test -project Onyx.xcodeproj -scheme Onyx -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath "$RUNNER_TEMP/sim" CODE_SIGN_IDENTITY=- | tail -80
+      # The screens with made-up data, to look at without an iPhone.
+      - name: Screenshots
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/shots"
+          SIM=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; n=[x for r,l in sorted(d.items(), reverse=True) if "iOS" in r for x in l]; print(next(x["udid"] for x in n if x["name"].endswith("Pro Max")))')
+          xcrun simctl bootstatus "$SIM" -b >/dev/null
+          xcrun simctl status_bar "$SIM" override --time 9:41 --batteryState charged --batteryLevel 100
+          xcrun simctl install "$SIM" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Onyx.app"
+          for s in good:link trouble:link good:alerts good:health good:repair good:hello good:pair; do
+            xcrun simctl launch --terminate-running-process "$SIM" app.watchlink.Onyx -demo "${s%:*}" -screen "${s#*:}" >/dev/null
+            sleep 5
+            xcrun simctl io "$SIM" screenshot "$RUNNER_TEMP/shots/${s#*:}-${s%:*}.png"
+          done
+      - name: Build for iPhone
+        run: |
+          set -euo pipefail
+          xcodebuild build -project Onyx.xcodeproj -scheme Onyx -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dev" CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO | tail -40
+          mkdir -p "$RUNNER_TEMP/pkg/Payload"
+          ditto "$RUNNER_TEMP/dev/Build/Products/Release-iphoneos/Onyx.app" "$RUNNER_TEMP/pkg/Payload/Onyx.app"
+          # Placeholder signature: it carries the Apple Health permission, so the tool that signs for a real iPhone can keep it.
+          codesign --force --sign - --entitlements Onyx/Onyx.entitlements "$RUNNER_TEMP/pkg/Payload/Onyx.app"
+          codesign -d --entitlements - "$RUNNER_TEMP/pkg/Payload/Onyx.app"
+          cd "$RUNNER_TEMP/pkg" && zip -qry Onyx.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iphone-app
+          path: ${{ runner.temp }}/pkg/Onyx.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/shots
+  # Keeps one "test-build" release with the newest files, because workflow artifacts expire.
+  # The Onyx branch has its own release, so it never replaces the watch app that is being tested.
+  publish:
+    needs: [watch, iphone]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.head_ref == 'claude/project-thread-o7o1w3' && 'onyx-build' || 'test-build' }}
+      SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/download-artifact@v4
+      - run: |
+          set -euo pipefail
+          mv watch-app/app-debug.apk WatchLink-watch.apk
+          mv iphone-app/Onyx.ipa Onyx-iphone.ipa
+          (cd screenshots && zip -qr ../screenshots.zip .)
+          NOTES="Build ${{ github.run_number }} from $SHA"
+          if gh release view "$TAG" >/dev/null 2>&1; then gh release edit "$TAG" --notes "$NOTES"
+          else gh release create "$TAG" --prerelease --title "$TAG" --notes "$NOTES" --target "$SHA"; fi
+          gh release upload "$TAG" WatchLink-watch.apk Onyx-iphone.ipa screenshots.zip --clobber
