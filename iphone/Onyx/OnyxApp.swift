@@ -7,7 +7,7 @@ struct OnyxApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView().environment(model).preferredColorScheme(.dark).tint(Theme.accent)
+            RootView().environment(model).preferredColorScheme(.dark).tint(.white)
                 .onChange(of: phase, initial: true) { _, now in model.scene(active: now == .active) }
         }
     }
@@ -21,9 +21,11 @@ final class AppModel {
     private(set) var heart: HeartReading?
     private(set) var hourly: [HourHeart] = []
     private(set) var steps = 0
+    private(set) var stepHours: [HourSteps] = []
     /// The newest alerts and problems, newest first.
     private(set) var history: [LogRecord] = []
     private(set) var problems: [LogRecord] = []
+    var alertsToday: [LogRecord] { history.filter { Calendar.current.isDateInToday($0.at) } }
     var rules = AlertRules.load() { didSet { if rules != oldValue { rules.save(); watch.sendRules(rules) } } }
     var onboarded = UserDefaults.standard.bool(forKey: "onboarded") { didSet { UserDefaults.standard.set(onboarded, forKey: "onboarded") } }
 
@@ -86,13 +88,13 @@ final class AppModel {
 
     private func reload() {
         let store = ReadingStore.standard
-        heart = store.latestHeart; steps = store.stepsToday(); hourly = store.heartByHour()
+        heart = store.latestHeart; steps = store.stepsToday(); stepHours = store.stepsByHour(); hourly = store.heartByHour()
         history = store.names().filter { $0.hasSuffix("/events.csv") }.suffix(3)
             .flatMap { f in store.lines(f, from: 0).lines.enumerated().compactMap { LogRecord.route($1, file: f, index: $0) } }
             .filter(\.isAlert).sorted { $0.at > $1.at }
     }
 
     #if DEBUG
-    func demo(heart: HeartReading, hourly: [HourHeart], steps: Int, history: [LogRecord]) { self.heart = heart; self.hourly = hourly; self.steps = steps; self.history = history }
+    func demo(heart: HeartReading, hourly: [HourHeart], stepHours: [HourSteps], history: [LogRecord]) { self.heart = heart; self.hourly = hourly; self.stepHours = stepHours; steps = stepHours.map(\.count).reduce(0, +); self.history = history }
     #endif
 }

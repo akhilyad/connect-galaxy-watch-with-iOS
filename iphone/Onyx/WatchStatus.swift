@@ -82,7 +82,7 @@ struct Channel: Identifiable, Equatable {
             c.level = .bad; c.summary = "Not shared"; c.fix = .bluetoothSettings
             c.detail = "In Settings > Bluetooth, tap the (i) next to the watch and turn on Share System Notifications."
         } else if !s.shownOnWatch {
-            c.level = .bad; c.summary = "Hidden on watch"; c.fix = .none
+            c.level = .bad; c.summary = "Not showing"; c.fix = .none
             c.detail = "They reach the watch, but it isn't allowed to show them. On the watch: Settings > Notifications, then turn on WatchLink."
         }
         return c

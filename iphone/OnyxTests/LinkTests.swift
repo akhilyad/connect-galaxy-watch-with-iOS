@@ -55,6 +55,7 @@ final class LinkTests: XCTestCase {
         let start = Calendar.current.startOfDay(for: now).timeIntervalSince1970 * 1000
         try store.append(Data("\(Int(start) - 5000),\(Int(start) - 1000),100\n\(Int(start)),\(Int(start) + 1),7\n".utf8), to: "20261222/steps.csv")
         XCTAssertEqual(store.stepsToday(now: now), 7)
+        XCTAssertEqual(store.stepsByHour(now: now), [HourSteps(hour: 0, count: 7)])
     }
 
     func testOldDaysAreRemoved() throws {

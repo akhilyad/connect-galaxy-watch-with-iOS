@@ -5,22 +5,31 @@ struct RepairView: View {
     @State private var contactsOn = ContactsSender.isOn
     @State private var confirmForget = false
     @State private var pairing = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var connected: Bool { model.watch.state == .connected }
 
     var body: some View {
         Screen(title: "Repair") {
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+                Tile(title: model.watch.isFinding ? "Stop the sound" : "Find the watch", text: model.watch.isFinding ? "Ringing now" : "Makes it ring", filled: true) {
+                    Image(systemName: "speaker.wave.3.fill").symbolEffect(.variableColor.iterative, isActive: model.watch.isFinding)
+                } action: { model.watch.find(!model.watch.isFinding) }
+                .disabled(!connected || model.watch.version < 2)
+                Tile(title: model.watch.isSyncing ? "Updating" : "Update now", text: model.watch.lastSynced.map { "Updated \($0.ago)" } ?? "Not updated yet", filled: false) {
+                    Image(systemName: "arrow.triangle.2.circlepath").symbolEffect(.rotate, isActive: model.watch.isSyncing)
+                } action: { model.watch.sync() }
+                .disabled(!connected || model.watch.isSyncing)
+            }
+            .fixedSize(horizontal: false, vertical: true)
             Card {
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Text("Sync").font(.headline)
-                        Spacer()
-                        if model.watch.isSyncing { ProgressView() } else if let d = model.watch.lastSynced { Text(d.ago).foregroundStyle(Theme.quiet) }
-                    }
-                    Button(model.watch.isSyncing ? "Updating" : "Update now") { model.watch.sync() }.buttonStyle(WideButton()).disabled(!connected || model.watch.isSyncing)
-                    Button(model.watch.isFinding ? "Stop the sound" : "Find the watch") { model.watch.find(!model.watch.isFinding) }.buttonStyle(WideButton(filled: false)).disabled(!connected || model.watch.version < 2)
+                    Text("Alerts or music stopped?").font(.headline)
+                    Text("Reconnecting takes a few seconds and changes no settings.").note()
                     Button("Reconnect alerts and music") { model.watch.restartAlerts() }.buttonStyle(WideButton(filled: false)).disabled(!connected || model.watch.version < 2)
                 }
             }
+            if !connected { Notice(text: "These work once the watch is connected.").padding(.horizontal, 4) }
             if !model.problems.isEmpty {
                 Card {
                     VStack(alignment: .leading, spacing: 12) {
@@ -45,7 +54,7 @@ struct RepairView: View {
                     if model.log.isOn {
                         Text(model.log.waiting == 0 ? model.log.lastSent.map { "Up to date, sent \($0.ago)." } ?? "Nothing sent yet." : "\(model.log.waiting) entries waiting.").note()
                     }
-                    if let p = model.log.problem { Text(p).font(.subheadline).foregroundStyle(Theme.warn) }
+                    if let p = model.log.problem { Notice(text: p) }
                 }
             }
             Card {
@@ -54,13 +63,9 @@ struct RepairView: View {
                     Text("Sends contact names and numbers to the watch, and nowhere else.").note()
                 }
             }
-            Card {
-                VStack(spacing: 12) {
-                    Button("Pairing steps") { pairing = true }.buttonStyle(WideButton(filled: false))
-                    if model.watch.state != .notPaired {
-                        Button("Forget this watch", role: .destructive) { confirmForget = true }.frame(minHeight: 44).foregroundStyle(Theme.bad)
-                    }
-                }
+            Button("Show pairing steps") { pairing = true }.buttonStyle(WideButton(filled: false)).padding(.top, 6)
+            if model.watch.state != .notPaired {
+                Button("Forget this watch", role: .destructive) { confirmForget = true }.frame(maxWidth: .infinity, minHeight: 44).foregroundStyle(Theme.bad)
             }
             Text("Onyx \(OnlineLog.version)\(model.watch.status.map { ", WatchLink \($0.app)" } ?? "")").note().padding(.horizontal, 4)
         }
@@ -72,8 +77,36 @@ struct RepairView: View {
             Task { contactsOn = await ContactsSender.turnOn(); if contactsOn { model.watch.sendContacts() } }
         }
         .confirmationDialog("Forget this watch?", isPresented: $confirmForget, titleVisibility: .visible) {
-            Button("Forget", role: .destructive) { model.watch.forget() }
+            Button("Forget watch", role: .destructive) { model.watch.forget() }
         } message: { Text("Also remove it in Settings > Bluetooth to stop alerts and calls.") }
+    }
+}
+
+/// A large button with its state underneath.
+struct Tile<Icon: View>: View {
+    let title: String, text: String
+    let filled: Bool
+    @ViewBuilder let icon: Icon
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 3) {
+                icon.font(.title2.weight(.semibold)).frame(minHeight: 30, alignment: .topLeading)
+                Spacer(minLength: 26)
+                Text(title).font(.headline)
+                Text(text).font(.subheadline).foregroundStyle(filled ? Theme.ground.opacity(0.72) : Theme.quiet)
+            }
+            .multilineTextAlignment(.leading)
+            .padding(18)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .foregroundStyle(filled ? Theme.ground : .white)
+            .background(filled ? Color.white : Theme.card, in: .rect(cornerRadius: 22))
+            .opacity(enabled ? 1 : 0.4)
+        }
+        .buttonStyle(PressStyle())
+        .animation(Theme.spring, value: title)
     }
 }
 
