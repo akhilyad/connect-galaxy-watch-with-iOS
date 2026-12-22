@@ -22,6 +22,9 @@ class HealthStore(private val root: File, private val today: () -> LocalDate = L
     fun addHeart(readings: List<Heart>) = append("hr.csv", readings.filter { it.bpm > 0 }.map { "${it.at},${it.bpm}" })
     fun addSteps(readings: List<Steps>) = append("steps.csv", readings.filter { it.count > 0 && it.end >= it.start }.map { "${it.start},${it.end},${it.count}" })
 
+    /** Fields are fixed words and numbers, never text from a notification. */
+    fun addEvent(at: Long, kind: String, outcome: String) = append("events.csv", listOf("$at,$kind,$outcome"))
+
     private fun append(name: String, lines: List<String>) {
         if (lines.isEmpty()) return
         synchronized(lock) {

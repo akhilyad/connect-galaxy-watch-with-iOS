@@ -50,6 +50,7 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         private const val MEDIA_CHANNEL = "media"
         private const val CALL_CHANNEL = "calls"
         private const val MAX_SHOWN = 20             // Android refuses more than 50 per app
+        private const val PROBE_APP = "com.apple.MobileSMS"
         private const val LATEST = "latest date"
 
         // AMS RemoteCommandID values (Apple AMS spec, Appendix Table A-1)
@@ -193,6 +194,24 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         meta.forEach { (uid, m) -> if (m[1] == 1) nm.cancel(uid.toInt()) }
         meta.clear()
         nm.cancel(7001)
+    }
+
+    /** Starts the notification session over, for the iPhone app's repair button. */
+    fun restart() {
+        log("ANCS: starting over on request")
+        val d = synchronized(this) { lastDevice.also { close() } }
+        if (d != null) watchdog.postDelayed({ connect(d) }, 1500) else reconnect()
+    }
+
+    /**
+     * Asks the iPhone something harmless. A session can go silent while the link still looks connected; two unanswered
+     * questions in a row make [pump] open a fresh one.
+     */
+    fun probe() {
+        val g = gatt ?: return
+        if (!ready || !NowPlaying.notifications) return
+        synchronized(queue) { if (queue.isEmpty() && inFlight == null) queue.addLast(Request(true, 0, PROBE_APP)) else return }
+        pump(g)
     }
 
     private fun submit(op: () -> Boolean) { synchronized(ops) { ops.addLast(op); drain() } }
@@ -383,9 +402,11 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
                 log("ANCS: no reply for ${if (req.app) "app " + req.bundle else "notification " + req.uid}, moving on")
                 inFlight = null
                 if (!req.app && retried.add(req.uid)) synchronized(queue) { queue.addFirst(req) }   // one retry
+                else if (req.app && req.bundle == PROBE_APP && misses == 0) synchronized(queue) { queue.addFirst(req) }
                 if (++misses >= 2) {
                     // The session with the iPhone has gone stale (it can after several reconnects): open a fresh one.
                     log("ANCS: the session looks stale, reconnecting")
+                    Events.record(ctx, "alerts", "stale")
                     misses = 0
                     val d = lastDevice
                     close(); queue.clear()
@@ -453,6 +474,9 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         val name = String(b, p + 3, len, Charsets.UTF_8)
         if (name.isNotEmpty()) { prefs.edit().putString(req.bundle, name).apply(); log("ANCS: app ${req.bundle} is called \"$name\"") }
         inFlight = null
+        watchdog.removeCallbacks(requestTimeout)
+        misses = 0
+        Seen.mark(ctx, "reply")
         pump(g)
     }
 
@@ -524,7 +548,7 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
             main.post(object : Runnable {
                 override fun run() {
                     if (!isActive(uid)) return
-                    if (CallControl.hasCall(ctx)) log("call: the watch's own phone app is showing it")
+                    if (CallControl.hasCall(ctx)) { log("call: the watch's own phone app is showing it"); Seen.mark(ctx, "call"); Events.record(ctx, "call", "phoneapp") }
                     else if (android.os.SystemClock.elapsedRealtime() < giveUp) main.postDelayed(this, 250)
                     else deliver(uid, a, checked = true)
                 }
@@ -532,10 +556,13 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
             return
         }
         val app = appName(a[0].orEmpty())
-        log("ANCS: showing a notification from $app")
         val bundle = a[0].orEmpty()
+        SeenApps.add(ctx, bundle, app)
+        if (!update) Seen.mark(ctx, if (category == 1) "call" else "alert")
+        if (category != 1 && bundle in Rules.load(ctx).muted) { if (!update) Events.record(ctx, Events.kind(category), "muted"); return }
+        log("ANCS: showing a notification from $app")
         if (!update && bundle.isNotEmpty() && !iconFile(bundle).exists()) fetchIcon(bundle) { if (meta.containsKey(uid)) deliver(uid, a, update = true, quiet = quiet) }
-        val channel = if (category == 1) CALL_CHANNEL else if (quiet || !Alerts.buzz(flags, category, Alerts.allMessages(ctx))) QUIET_CHANNEL else CHANNEL
+        val channel = if (category == 1) CALL_CHANNEL else if (quiet || Rules.quietNow(ctx) || !Alerts.buzz(flags, category, Alerts.allMessages(ctx))) QUIET_CHANNEL else CHANNEL
         val title = a[1].orEmpty().ifEmpty { app }
         val text = listOf(a[2].orEmpty(), a[3].orEmpty()).filter { it.isNotEmpty() }.joinToString("\n")   // subtitle + message
         val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, RecentActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -582,6 +609,7 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         // Make room by taking the oldest off the watch. They stay on the iPhone and in the Messages screen.
         if (!update) shown().dropLast(MAX_SHOWN - 1).forEach { nm.cancel(it.id) }
         nm.notify(uid.toInt(), b.build())
+        if (!update) Events.record(ctx, Events.kind(category), if (!nm.areNotificationsEnabled()) "blocked" else if (channel == QUIET_CHANNEL) "quiet" else "shown")
     }
 
     // ---------------------------------------------------------------- media (AMS)
@@ -606,6 +634,7 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
 
     private fun onEntityUpdate(v: ByteArray) {
         if (v.size < 3) return
+        Seen.mark(ctx, "media")
         val entity = v[0].toInt() and 0xFF
         val attr = v[1].toInt() and 0xFF
         val value = String(v, 3, v.size - 3, Charsets.UTF_8)

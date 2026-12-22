@@ -11,8 +11,18 @@ final class WatchConnection: NSObject {
     private(set) var isSyncing = false
     private(set) var problem: String?
     private(set) var lastSynced = UserDefaults.standard.object(forKey: "lastSynced") as? Date
+    /// What the watch last said about itself. Nil until it answers, and always nil for a watch app older than version 2.
+    private(set) var status: WatchStatus?
+    private(set) var apps: [SeenApp] = []
+    /// 0 until known.
+    private(set) var version = 0
+    private(set) var isFinding = false
     /// Called after new readings were stored.
     var onNewReadings: (() -> Void)?
+    /// Called for the online log and the problem list.
+    var onRecord: ((LogRecord) -> Void)?
+    /// Called once the link is up and its version is known.
+    var onReady: (() -> Void)?
 
     private let readings: ReadingStore
     private var central: CBCentralManager?
@@ -20,7 +30,17 @@ final class WatchConnection: NSObject {
     private var control: CBCharacteristic?
     private var data: CBCharacteristic?
 
-    private var listing: Data?   // non-nil while the file list is arriving
+    /// The one question the watch is answering now. Answers carry no name, so there is only ever one.
+    private enum Exchange: Equatable { case none, status, apps, listing, file }
+    private var exchange = Exchange.none
+    private var answer = Data()
+    private var syncWanted = false
+    private var syncBegan = Date.now
+    private var syncBytes = 0
+    private var session: LogRecord?
+    private var versionCharacteristic: CBCharacteristic?
+    private var heartbeat: Task<Void, Never>?
+    private var findTimer: Task<Void, Never>?
     private var queue: [LinkProtocol.RemoteFile] = []
     private var current: LinkProtocol.RemoteFile?
     private var received = Data()
@@ -33,6 +53,9 @@ final class WatchConnection: NSObject {
         self.readings = readings
         super.init()
         // Must happen at launch: iOS can start the app in the background to hand a connection back.
+        #if DEBUG
+        if Demo.isOn { return }
+        #endif
         if Self.hasPairedBefore { start() }
     }
 
@@ -40,7 +63,7 @@ final class WatchConnection: NSObject {
         problem = nil
         if central == nil {
             state = .searching
-            central = CBCentralManager(delegate: self, queue: .main, options: [CBCentralManagerOptionRestoreIdentifierKey: "watchlink.central"])
+            central = CBCentralManager(delegate: self, queue: .main, options: [CBCentralManagerOptionRestoreIdentifierKey: "onyx.central"])
         } else if state != .connected { connect() }
     }
 
@@ -55,8 +78,57 @@ final class WatchConnection: NSObject {
 
     func sync() {
         guard state == .connected, !isSyncing else { return }
-        problem = nil; isSyncing = true; listing = Data()
-        send(LinkProtocol.listCommand(chunk: chunk))
+        guard exchange == .none else { syncWanted = true; return }
+        problem = nil; isSyncing = true; syncWanted = false; syncBegan = .now; syncBytes = 0
+        version >= 2 ? ask(.status) : ask(.listing)
+    }
+
+    /// Asks the watch how it is doing. An answer is proof that the link works, unlike "connected".
+    func checkStatus() {
+        guard state == .connected, version >= 2, exchange == .none else { return }
+        ask(.status)
+    }
+
+    /// Checks every 20 seconds while the app is on screen. In the background the watch's own hints are enough.
+    func watchClosely(_ on: Bool) {
+        heartbeat?.cancel()
+        guard on else { return }
+        heartbeat = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.checkStatus()
+                try? await Task.sleep(for: .seconds(20))
+            }
+        }
+    }
+
+    func sendRules(_ rules: AlertRules) {
+        guard version >= 2 else { return }
+        LinkProtocol.pieces(command: LinkProtocol.rules, lines: rules.lines, limit: writeLimit).forEach(send)
+    }
+
+    func find(_ on: Bool) {
+        guard state == .connected, version >= 2 else { return }
+        send(Data([LinkProtocol.find, on ? 1 : 0]))
+        isFinding = on
+        findTimer?.cancel()
+        guard on else { return }
+        findTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))   // the watch stops by itself then
+            if !Task.isCancelled { self?.isFinding = false }
+        }
+    }
+
+    /// Makes the watch open its alert session with this iPhone again.
+    func restartAlerts() {
+        guard state == .connected, version >= 2 else { return }
+        send(Data([LinkProtocol.restartAlerts]))
+        Task { [weak self] in try? await Task.sleep(for: .seconds(8)); self?.checkStatus() }
+    }
+
+    private func ask(_ what: Exchange) {
+        let command: UInt8 = switch what { case .status: LinkProtocol.status; case .apps: LinkProtocol.apps; default: LinkProtocol.list }
+        exchange = what; answer = Data()
+        send(LinkProtocol.ask(command, chunk: chunk))
         watchForStall()
     }
 
@@ -69,6 +141,10 @@ final class WatchConnection: NSObject {
         LinkProtocol.pieces(command: LinkProtocol.contacts, lines: ContactsSender.lines(), limit: writeLimit).forEach(send)
     }
 
+    #if DEBUG
+    func demo(_ s: WatchStatus, apps: [SeenApp]) { status = s; self.apps = apps; version = 2; state = .connected; lastSynced = .now - 180 }
+    #endif
+
     // MARK: Connection
 
     private func connect() {
@@ -80,6 +156,9 @@ final class WatchConnection: NSObject {
             watch.delegate = self
             if watch.state == .connected { state = .connecting; watch.discoverServices([LinkProtocol.service]) }
             else { state = .searching; central.connect(watch) }   // never times out, and wakes the app when the watch is near
+        } else if let known = central.retrieveConnectedPeripherals(withServices: [LinkProtocol.service]).first {
+            watch = known; known.delegate = self; state = .connecting   // already paired in Settings
+            central.connect(known)
         } else {
             state = .searching
             central.scanForPeripherals(withServices: [LinkProtocol.service])
@@ -87,12 +166,14 @@ final class WatchConnection: NSObject {
     }
 
     private func reset() {
-        control = nil; data = nil; listing = nil; queue = []; current = nil; received = Data()
+        control = nil; data = nil; versionCharacteristic = nil; queue = []; current = nil; received = Data()
+        exchange = .none; answer = Data(); syncWanted = false; isFinding = false
         isSyncing = false; stall?.cancel()
     }
 
     private func setupFailed(_ message: String) {
         problem = message
+        onRecord?(.error("setup", step: "connect"))
         if let watch { central?.cancelPeripheralConnection(watch) }   // the disconnect handler tries again
     }
 
@@ -106,8 +187,11 @@ final class WatchConnection: NSObject {
         watch.writeValue(d, for: control, type: .withResponse)
     }
 
-    private func syncFailed(_ message: String) {
-        listing = nil; queue = []; current = nil; received = Data(); isSyncing = false; stall?.cancel()
+    private func syncFailed(_ message: String, code: String = "transfer") {
+        let step = switch exchange { case .none: "write"; case .status: "status"; case .apps: "apps"; case .listing: "list"; case .file: "file" }
+        onRecord?(.error(code, step: step))
+        if isSyncing { onRecord?(.sync(began: syncBegan, bytes: syncBytes, ok: false)) }
+        exchange = .none; answer = Data(); queue = []; current = nil; received = Data(); isSyncing = false; stall?.cancel()
         problem = message
     }
 
@@ -115,13 +199,15 @@ final class WatchConnection: NSObject {
         stall?.cancel()
         stall = Task { [weak self] in
             try? await Task.sleep(for: .seconds(15))
-            if !Task.isCancelled { self?.syncFailed("The watch stopped answering. It will try again shortly.") }
+            guard !Task.isCancelled, let self else { return }
+            self.syncFailed("The watch is connected but stopped answering. Connecting again.", code: "silent")
+            if let watch = self.watch { self.central?.cancelPeripheralConnection(watch) }   // the disconnect handler connects again
         }
     }
 
     private func next() {
         guard let file = queue.first else { return finish() }
-        current = file; received = Data()
+        current = file; received = Data(); exchange = .file
         let have = readings.size(file.name)
         // At most 128 KB at a time, stored as it arrives, so a dropped link costs only the piece in flight.
         send(LinkProtocol.getCommand(name: file.name, offset: have, length: min(file.size - have, 131_072), chunk: chunk))
@@ -129,7 +215,8 @@ final class WatchConnection: NSObject {
     }
 
     private func finish() {
-        isSyncing = false; stall?.cancel()
+        isSyncing = false; exchange = .none; stall?.cancel()
+        onRecord?(.sync(began: syncBegan, bytes: syncBytes, ok: true))
         let now = Date()
         lastSynced = now
         UserDefaults.standard.set(now, forKey: "lastSynced")
@@ -143,19 +230,32 @@ final class WatchConnection: NSObject {
     private func handle(_ frame: LinkProtocol.Frame) {
         switch frame {
         case .hint: sync()
+        case .status(let d), .apps(let d): answer.append(d); watchForStall()
         case .error(let text): if isSyncing { syncFailed("The watch reported a problem: \(text)") }
-        case .listing(let d): listing?.append(d); watchForStall()
+        case .listing(let d): answer.append(d); watchForStall()
         case .fileData(let d): received.append(d); watchForStall()
         case .end(let total, let crc):
-            if let whole = listing {
-                listing = nil
+            let whole = answer
+            switch exchange {
+            case .none: return
+            case .status, .apps:
+                guard whole.count == total, CRC32.checksum(whole) == crc else { return syncFailed("An answer arrived damaged.") }
+                if exchange == .apps { apps = SeenApp.parse(whole); return ask(.listing) }
+                status = WatchStatus(whole, received: .now)
+                if isSyncing { return ask(.apps) }
+                exchange = .none; stall?.cancel()
+                if syncWanted { sync() }
+                return
+            case .listing:
                 guard whole.count == total else { return syncFailed("The file list arrived incomplete.") }
                 queue = LinkProtocol.parseListing(whole).filter { readings.size($0.name) < $0.size }
                 return next()
+            case .file: break
             }
             guard let file = current else { return }
             guard received.count == total, total > 0, CRC32.checksum(received) == crc else { return syncFailed("A file arrived damaged. It will be fetched again.") }
             do { try readings.append(received, to: file.name) } catch { return syncFailed("Could not store readings: \(error.localizedDescription)") }
+            syncBytes += total
             if readings.size(file.name) >= file.size { queue.removeFirst() }
             next()
         }
@@ -191,6 +291,11 @@ extension WatchConnection: @preconcurrency CBCentralManagerDelegate {
 
     func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
         reset()
+        if var s = session {
+            s.ended = .now
+            s.reason = switch (error as? CBError)?.code { case nil: "closed"; case .connectionTimeout: "range"; case .peripheralDisconnected: "watch"; case .peerRemovedPairingInformation: "unpaired"; default: "other" }
+            session = nil; onRecord?(s)
+        }
         guard state != .notPaired else { return }
         if (error as? CBError)?.code == .peerRemovedPairingInformation {
             problem = "The watch no longer knows this iPhone. In Settings > Bluetooth, forget the watch, then pair again."
@@ -222,7 +327,7 @@ extension WatchConnection: @preconcurrency CBCentralManagerDelegate {
 extension WatchConnection: @preconcurrency CBPeripheralDelegate {
     func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
         guard let s = p.services?.first(where: { $0.uuid == LinkProtocol.service }) else { return setupFailed("Open WatchLink on the watch, then try again.") }
-        p.discoverCharacteristics([LinkProtocol.control, LinkProtocol.data], for: s)
+        p.discoverCharacteristics([LinkProtocol.control, LinkProtocol.data, LinkProtocol.version], for: s)
     }
 
     func peripheral(_ p: CBPeripheral, didModifyServices invalidated: [CBService]) {
@@ -233,6 +338,7 @@ extension WatchConnection: @preconcurrency CBPeripheralDelegate {
     func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
         control = s.characteristics?.first { $0.uuid == LinkProtocol.control }
         data = s.characteristics?.first { $0.uuid == LinkProtocol.data }
+        versionCharacteristic = s.characteristics?.first { $0.uuid == LinkProtocol.version }
         guard let data, control != nil else { return setupFailed("The watch app looks out of date.") }
         p.setNotifyValue(true, for: data)   // encrypted, so this is the moment iOS asks to pair
     }
@@ -241,16 +347,25 @@ extension WatchConnection: @preconcurrency CBPeripheralDelegate {
         if let error { return setupFailed("Pairing did not finish: \(error.localizedDescription)") }
         guard ch.isNotifying else { return }
         UserDefaults.standard.set(p.identifier.uuidString, forKey: Self.watchKey)
+        // The version decides what can be asked, so read it before the first question.
+        if let versionCharacteristic { p.readValue(for: versionCharacteristic) } else { ready(version: 1) }
+    }
+
+    private func ready(version: Int) {
+        self.version = version
         problem = nil; state = .connected
+        let s = LogRecord.session(); session = s; onRecord?(s)
         sync()
         sendContacts()
+        onReady?()
     }
 
     func peripheral(_ p: CBPeripheral, didWriteValueFor ch: CBCharacteristic, error: Error?) {
-        if let error, isSyncing { syncFailed(error.localizedDescription) }
+        if let error, exchange != .none { syncFailed(error.localizedDescription, code: "write") }
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
+        if ch.uuid == LinkProtocol.version { return ready(version: ch.value.map(LinkProtocol.versionNumber) ?? 1) }
         if error == nil, let v = ch.value, let frame = LinkProtocol.Frame(v) { handle(frame) }
     }
 }

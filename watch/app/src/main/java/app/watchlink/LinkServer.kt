@@ -106,8 +106,11 @@ class LinkServer(private val ctx: Context, private val log: (String) -> Unit) {
 
     /** Every 10 minutes tells a subscribed iPhone there may be new data, which also wakes the iPhone app in the background. */
     private val hintHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var hints = 0
     private val hint = object : Runnable {
         override fun run() {
+            Events.tick(ctx)
+            if (++hints % 3 == 0) ancs.probe()
             subscribed?.let { d -> if (!io.isShutdown) io.execute { frame(d, 0x14, 0, ByteArray(0)) } }
             hintHandler.postDelayed(this, 10 * 60_000L)
         }
@@ -128,7 +131,7 @@ class LinkServer(private val ctx: Context, private val log: (String) -> Unit) {
         dataChar.addDescriptor(BluetoothGattDescriptor(CCCD, BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE_ENCRYPTED))
         service.addCharacteristic(dataChar)
         service.addCharacteristic(BluetoothGattCharacteristic(STATUS,
-            BluetoothGattCharacteristic.PROPERTY_READ, BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED).also { it.value = "watchlink/1".toByteArray() })
+            BluetoothGattCharacteristic.PROPERTY_READ, BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED).also { it.value = "watchlink/2".toByteArray() })
         srv.addService(service)
 
         val adv = manager.adapter.bluetoothLeAdvertiser ?: run { log("no advertiser"); return }
@@ -192,6 +195,11 @@ class LinkServer(private val ctx: Context, private val log: (String) -> Unit) {
                 while (p < listing.size) { val n = minOf(chunk, listing.size - p); if (!frame(device, 0x12, seq++, listing.copyOfRange(p, p + n))) return; p += n }
                 frame(device, 0x11, seq, ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(listing.size).putInt(0).array())
             }
+            0x03 -> sendText(device, 0x15, Status.text(ctx), chunkIn(cmd))
+            0x05 -> sendText(device, 0x17, SeenApps.lines(ctx), chunkIn(cmd))
+            0x44 -> Rules.receive(ctx, cmd[1].toInt(), String(cmd, 2, cmd.size - 2, Charsets.UTF_8))
+            0x45 -> FindWatch.set(ctx, cmd.getOrNull(1)?.toInt() == 1)
+            0x46 -> ancs.restart()
             0x43 -> Health.receiveAck(ctx, cmd[1].toInt(), String(cmd, 2, cmd.size - 2, Charsets.UTF_8))
             0x42 -> Contacts.receive(ctx, cmd[1].toInt(), String(cmd, 2, cmd.size - 2, Charsets.UTF_8))
             0x41 -> {
@@ -213,6 +221,17 @@ class LinkServer(private val ctx: Context, private val log: (String) -> Unit) {
                 streamFile(device, file, offset, length, requestedChunk)
             }
         }
+    }
+
+    /** The packet size asked for in bytes 1 and 2 of a command. */
+    private fun chunkIn(cmd: ByteArray) = if (cmd.size >= 3) ((cmd[1].toInt() and 0xFF) or ((cmd[2].toInt() and 0xFF) shl 8)).coerceIn(17, 500) else 17
+
+    private fun sendText(device: BluetoothDevice, type: Int, text: String, chunk: Int) {
+        val bytes = text.toByteArray()
+        var seq = 0
+        for (p in bytes.indices step chunk) if (!frame(device, type, seq++, bytes.copyOfRange(p, minOf(p + chunk, bytes.size)))) return
+        val crc = CRC32().apply { update(bytes) }
+        frame(device, 0x11, seq, ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(bytes.size).putInt(crc.value.toInt()).array())
     }
 
     /** Recording files the iPhone may fetch: files/rec/<session>/<file>.csv, named "<session>/<file>.csv". */

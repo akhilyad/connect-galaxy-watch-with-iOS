@@ -1,6 +1,6 @@
-# WatchLink
+# Onyx and WatchLink
 
-Two apps that connect a Samsung Galaxy Watch 7 to an iPhone: `watch/` (Wear OS, Kotlin) and `iphone/` (iOS 18+, SwiftUI). "WatchLink" is a working name.
+Two apps that connect a Samsung Galaxy Watch 7 to an iPhone: `watch/` (Wear OS, Kotlin) and `iphone/` (iOS 18+, SwiftUI). The watch app is called WatchLink and the iPhone app Onyx. `backend/` is a small online log.
 
 | Feature | How | Checked on real devices |
 |---|---|---|
@@ -9,7 +9,9 @@ Two apps that connect a Samsung Galaxy Watch 7 to an iPhone: `watch/` (Wear OS, 
 | Music controls | Apple's AMS Bluetooth service | Not yet |
 | Heart rate and steps to Apple Health | Wear OS Health Services, synced over Bluetooth | Not yet |
 
-There is no account and no cloud. The one internet lookup is for app icons: the watch sends an app's identifier to Apple's public App Store service and keeps the icon.
+Onyx shows whether each of these really works, sets alert rules, finds the watch and helps repair the link. Everything except heart rate, steps and alert rules works without it.
+
+There is no account. Onyx can keep an online log of link times, counts and errors, which is asked about during setup and never holds messages, names, numbers or health readings (see `backend/README.md`). The watch's only internet lookup is for app icons: it sends an app's identifier to Apple's public App Store service and keeps the icon.
 
 Not a medical device.
 
@@ -29,7 +31,7 @@ No app is needed on the iPhone for notifications, calls and music:
 4. Tap (i) next to the watch and turn on **Share System Notifications**.
 5. For call audio on the watch, tap the watch once more in that list.
 
-The iPhone app is only for saving heart rate and steps to Apple Health. In it, tap **Find the watch**, then **Pair**.
+In Onyx, tap **Find the watch**, then **Pair**.
 
 ## Credit
 

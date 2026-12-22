@@ -1,7 +1,7 @@
 import XCTest
-@testable import WatchLink
+@testable import Onyx
 
-final class WatchLinkTests: XCTestCase {
+final class LinkTests: XCTestCase {
     private var store: ReadingStore!
 
     override func setUp() { store = ReadingStore(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)) }
