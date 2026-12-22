@@ -1,4 +1,4 @@
-name: WatchLink
+name: Onyx
 options:
   bundleIdPrefix: app.watchlink
   deploymentTarget:
@@ -7,49 +7,49 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1"
+    MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY: "1"
 targets:
-  WatchLink:
+  Onyx:
     type: application
     platform: iOS
-    sources: [WatchLink]
+    sources: [Onyx]
     info:
-      path: WatchLink/Info.plist
+      path: Onyx/Info.plist
       properties:
-        CFBundleDisplayName: WatchLink
+        CFBundleDisplayName: Onyx
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UIBackgroundModes: [bluetooth-central]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        NSBluetoothAlwaysUsageDescription: "WatchLink connects to your Galaxy Watch over Bluetooth."
+        NSBluetoothAlwaysUsageDescription: "Onyx connects to your Galaxy Watch over Bluetooth."
         NSContactsUsageDescription: "Names and numbers go only to your watch, so you can call someone back from it."
-        NSHealthUpdateUsageDescription: "WatchLink saves heart rate and steps from your watch to Apple Health."
-        NSHealthShareUsageDescription: "WatchLink does not read your health data. It only adds readings from your watch."
+        NSHealthUpdateUsageDescription: "Onyx saves heart rate and steps from your watch to Apple Health."
+        NSHealthShareUsageDescription: "Onyx does not read your health data. It only adds readings from your watch."
     entitlements:
-      path: WatchLink/WatchLink.entitlements
+      path: Onyx/Onyx.entitlements
       properties:
         com.apple.developer.healthkit: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.watchlink.WatchLink
+        PRODUCT_BUNDLE_IDENTIFIER: app.watchlink.Onyx
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-  WatchLinkTests:
+  OnyxTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [WatchLinkTests]
+    sources: [OnyxTests]
     dependencies:
-      - target: WatchLink
+      - target: Onyx
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
 schemes:
-  WatchLink:
+  Onyx:
     build:
       targets:
-        WatchLink: all
+        Onyx: all
     test:
-      targets: [WatchLinkTests]
+      targets: [OnyxTests]

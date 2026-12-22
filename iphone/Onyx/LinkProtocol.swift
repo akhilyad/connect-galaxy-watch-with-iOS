@@ -7,10 +7,14 @@ enum LinkProtocol {
     static let control = CBUUID(string: "0B1F5C3A-7D2E-4A96-8C41-5E3A9D0F1A01")
     static let data = CBUUID(string: "0B1F5C3A-7D2E-4A96-8C41-5E3A9D0F1A02")
 
-    static let list: UInt8 = 0x01, get: UInt8 = 0x02, synced: UInt8 = 0x41, contacts: UInt8 = 0x42, ack: UInt8 = 0x43
+    static let version = CBUUID(string: "0B1F5C3A-7D2E-4A96-8C41-5E3A9D0F1A03")
+
+    static let list: UInt8 = 0x01, get: UInt8 = 0x02, status: UInt8 = 0x03, apps: UInt8 = 0x05
+    static let rules: UInt8 = 0x44, find: UInt8 = 0x45, restartAlerts: UInt8 = 0x46
+    static let synced: UInt8 = 0x41, contacts: UInt8 = 0x42, ack: UInt8 = 0x43
 
     enum Frame: Equatable {
-        case fileData(Data), listing(Data), end(total: Int, crc: UInt32), hint, error(String)
+        case fileData(Data), listing(Data), status(Data), apps(Data), end(total: Int, crc: UInt32), hint, error(String)
 
         init?(_ d: Data) {
             let bytes = [UInt8](d)
@@ -23,6 +27,8 @@ enum LinkProtocol {
                 self = .end(total: Int(body.littleEndian32(at: 0)), crc: body.littleEndian32(at: 4))
             case 0x12: self = .listing(body)
             case 0x14: self = .hint
+            case 0x15: self = .status(body)
+            case 0x17: self = .apps(body)
             case 0x1F: self = .error(String(decoding: body, as: UTF8.self))
             default: return nil
             }
@@ -40,7 +46,11 @@ enum LinkProtocol {
         }
     }
 
-    static func listCommand(chunk: UInt16) -> Data { Data([list]) + chunk.littleEndianData }
+    /// LIST, STATUS and APPS: a code and the packet size to answer with.
+    static func ask(_ command: UInt8, chunk: UInt16) -> Data { Data([command]) + chunk.littleEndianData }
+
+    /// "watchlink/2" is 2. Version 1 watches have no status, events or alert rules.
+    static func versionNumber(_ d: Data) -> Int { String(decoding: d, as: UTF8.self).split(separator: "/").last.flatMap { Int($0) } ?? 1 }
 
     static func getCommand(name: String, offset: Int, length: Int, chunk: UInt16) -> Data {
         let n = Data(name.utf8)
