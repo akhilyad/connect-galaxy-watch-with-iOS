@@ -1,0 +1,7 @@
+.gradle/
+build/
+local.properties
+*.xcodeproj/
+iphone/WatchLink/Info.plist
+iphone/WatchLink/WatchLink.entitlements
+.DS_Store
