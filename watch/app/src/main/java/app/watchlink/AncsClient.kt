@@ -462,8 +462,18 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         return bundle.substringAfterLast('.').ifEmpty { "iPhone" }
     }
 
-    private fun deliver(uid: Long, a: Map<Int, String>, update: Boolean = false) {
+    private fun deliver(uid: Long, a: Map<Int, String>, update: Boolean = false, checked: Boolean = false) {
         val (flags, category) = meta[uid]?.let { it[0] to it[1] } ?: (0 to 0)
+        if (category == 1 && !update && !checked && CallControl.audioLink(ctx)) {
+            // With the hands-free link up, the watch's own phone app rings and carries the sound, but it hears about the call
+            // slightly later than we do. Give it a moment, and only ring here when it doesn't have the call.
+            main.postDelayed({
+                if (!isActive(uid)) return@postDelayed
+                if (CallControl.hasCall(ctx)) log("call: the watch's own phone app is showing it")
+                else deliver(uid, a, checked = true)
+            }, 1500)
+            return
+        }
         val app = appName(a[0].orEmpty())
         log("ANCS: showing a notification from $app")
         val bundle = a[0].orEmpty()
