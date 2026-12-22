@@ -128,6 +128,7 @@ class MainActivity : AppCompatActivity() {
             NowPlaying.connected && !NowPlaying.notifications -> "Notifications are off. On the iPhone: Settings, Bluetooth, (i), Share System Notifications"
             Pairing.active -> "On the iPhone, open Settings, Bluetooth and tap ${Pairing.name}"
             Pairing.error != null && !NowPlaying.connected -> Pairing.error
+            NowPlaying.connected && !CallControl.audioLink(this) -> "To talk on calls here: on the iPhone, open Settings, Bluetooth and tap this watch"
             NowPlaying.connected -> if (LastSync.load(this) == 0L) "Notifications are on" else "Health: ${LastSync.describe(this)}"
             known -> "It connects by itself when the iPhone is near"
             else -> "First turn off Bluetooth on any other phone paired with this watch"

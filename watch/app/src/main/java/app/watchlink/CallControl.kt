@@ -14,6 +14,15 @@ object CallControl {
     private fun allowed(ctx: Context) = ctx.checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED &&
         ctx.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
 
+    /**
+     * True when the hands-free link for call audio is up. Only the iPhone can open it, by tapping the watch in its Bluetooth
+     * settings; without it a call still rings here, but answering leaves the audio on the iPhone.
+     */
+    fun audioLink(ctx: Context): Boolean = runCatching {
+        ctx.getSystemService(android.bluetooth.BluetoothManager::class.java).adapter
+            .getProfileConnectionState(16 /* HEADSET_CLIENT, not a public constant */) == android.bluetooth.BluetoothProfile.STATE_CONNECTED
+    }.getOrDefault(false)
+
     /** True when the watch's phone system currently has a call from the iPhone (ringing or active). */
     fun hasCall(ctx: Context): Boolean = allowed(ctx) && runCatching { ctx.getSystemService(TelecomManager::class.java).isInCall }.getOrDefault(false)
 

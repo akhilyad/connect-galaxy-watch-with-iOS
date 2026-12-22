@@ -186,7 +186,8 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         val seq = ++opSeq
         // A Bluetooth operation whose callback never arrives would otherwise block every later one.
         watchdog.postDelayed({ synchronized(ops) { if (busy && opSeq == seq) { log("ANCS: a Bluetooth operation never finished, unblocking"); busy = false; drain() } } }, 3000)
-        if (!op()) { busy = false; drain() }
+        // An operation that throws must not leave the queue marked busy.
+        if (!runCatching(op).onFailure { log("ANCS: a step failed: $it") }.getOrDefault(false)) { busy = false; drain() }
     }
     private var opSeq = 0
     private fun opDone() { synchronized(ops) { busy = false; drain() } }
@@ -287,9 +288,11 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
             if (c.uuid == CONTROL_POINT) log("ANCS: control point write status=$status")
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 log("ANCS: write to ${c.uuid.toString().take(8)} status=$status")
-                if (c.uuid == CONTROL_POINT) inFlight = null
+                if (c.uuid == CONTROL_POINT) { inFlight = null; watchdog.removeCallbacks(requestTimeout) }
             }
             opDone()
+            // For example a notification that was already gone: carry on with the next one.
+            if (status != BluetoothGatt.GATT_SUCCESS && c.uuid == CONTROL_POINT) pump(g)
         }
 
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
@@ -329,6 +332,8 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
 
     private fun pump(g: BluetoothGatt) {
         if (!ready || inFlight != null) return
+        // Skip notifications the iPhone removed while they waited, such as an ended call.
+        while (queue.firstOrNull()?.let { !it.app && !meta.containsKey(it.uid) } == true) queue.removeFirst()
         val req = queue.removeFirstOrNull() ?: return
         val c = control ?: return
         inFlight = req; rx.reset()
@@ -573,7 +578,7 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
                 override fun onPause() = mediaCommand(CMD_PAUSE)
                 override fun onSkipToNext() = mediaCommand(CMD_NEXT)
                 override fun onSkipToPrevious() = mediaCommand(CMD_PREVIOUS)
-            })
+            }, main)   // Bluetooth callbacks run on threads without a looper, so name one
             session = ms
         }
         s.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, title)
