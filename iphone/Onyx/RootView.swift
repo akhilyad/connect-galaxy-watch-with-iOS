@@ -152,8 +152,9 @@ struct ChannelRow: View {
                         summary
                         if typeSize.isAccessibilitySize, let d = channel.lastSeen { Text(d.ago).note() }
                     }
+                    .layoutPriority(1)
                     Spacer(minLength: 8)
-                    if !typeSize.isAccessibilitySize, let d = channel.lastSeen { Text(d.ago).font(.subheadline).monospacedDigit().foregroundStyle(Theme.quiet) }
+                    if !typeSize.isAccessibilitySize, let d = channel.lastSeen { Text(d.ago).font(.subheadline).monospacedDigit().foregroundStyle(Theme.quiet).fixedSize() }
                     Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Theme.quiet).rotationEffect(.degrees(isOpen ? 180 : 0))
                 }
                 .padding(.vertical, 10)

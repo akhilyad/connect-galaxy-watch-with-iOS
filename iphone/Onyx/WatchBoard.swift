@@ -37,7 +37,7 @@ struct WatchFace: View {
     private var face: some View {
         VStack(spacing: 0) {
             TimelineView(.everyMinute) { time in
-                Text(time.date.addingTimeInterval(clockOffset), format: .dateTime.hour(.defaultDigits(amPM: .omitted)).minute())
+                Text(time.date.addingTimeInterval(clockOffset), format: .dateTime.hour(.conversationalDefaultDigits(amPM: .omitted)).minute())
                     .font(.system(size: size * 0.29, weight: .semibold).width(.condensed).monospacedDigit())
             }
             if let s = status {

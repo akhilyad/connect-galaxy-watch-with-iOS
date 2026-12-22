@@ -30,6 +30,7 @@ enum Demo {
         let stepHours = hours.map { HourSteps(hour: $0, count: 120 + ($0 * 347) % 910) }
         let history = [("message", "shown", 4), ("message", "shown", 31), ("call", "phoneapp", 120), ("alert", "quiet", 170), ("missed", "shown", 240), ("message", "shown", 255), ("message", "shown", 330), ("alert", "muted", 395), ("message", "shown", 460)]
             .map { LogRecord(t: .route, id: "\($0.2)", at: .now - Double($0.2) * 60, kind: $0.0, outcome: mode == "trouble" ? "blocked" : $0.1) }
+        if screen == "alerts" { m.rules.quietOn = true }
         m.demo(heart: HeartReading(date: .now - 420, bpm: 71), hourly: hourly, stepHours: stepHours, history: history)
     }
 }

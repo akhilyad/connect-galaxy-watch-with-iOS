@@ -80,7 +80,7 @@ struct HealthView: View {
 private extension View {
     /// Both charts share one day, so an hour sits at the same place in each.
     func dayAxes() -> some View {
-        chartXScale(domain: -0.5...24)
+        chartXScale(domain: -0.5...24, range: .plotDimension(endPadding: 14))
             .chartXAxis { AxisMarks(values: [0, 6, 12, 18, 24]) { v in AxisValueLabel(anchor: .top) { if let n = v.as(Int.self) { Text("\(n)h") } }.foregroundStyle(Theme.quiet) } }
             .chartYAxis {
                 AxisMarks(values: .automatic(desiredCount: 3)) { v in
