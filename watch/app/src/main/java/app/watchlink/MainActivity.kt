@@ -33,6 +33,7 @@ class MainActivity : AppCompatActivity() {
     private val permissions = arrayOf(
         Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE, Manifest.permission.POST_NOTIFICATIONS,
         Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.READ_PHONE_STATE, Manifest.permission.CALL_PHONE,
+        Manifest.permission.READ_CALL_LOG, Manifest.permission.WRITE_CALL_LOG,
         Manifest.permission.BODY_SENSORS, Manifest.permission.ACTIVITY_RECOGNITION)
 
     private val askBackground = registerForActivityResult(ActivityResultContracts.RequestPermission()) { begin() }
@@ -69,6 +70,7 @@ class MainActivity : AppCompatActivity() {
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL; setPadding(50, 80, 50, 100)
                 addView(status); addView(detail); addView(allow); addView(pair)
+                addView(pill("Messages") { startActivity(Intent(this@MainActivity, RecentActivity::class.java)) })
                 addView(pill("Music") { startActivity(Intent(this@MainActivity, MusicActivity::class.java)) })
                 addView(pill("Unpair iPhone") { confirmForget() })
                 addView(pill("Details") { log.visibility = if (log.visibility == View.GONE) View.VISIBLE else View.GONE })
@@ -101,7 +103,7 @@ class MainActivity : AppCompatActivity() {
             getSystemService(BluetoothManager::class.java).adapter.bondedDevices.filter { it.address == saved || it.name.orEmpty().contains("iPhone", ignoreCase = true) }
         }.getOrDefault(emptyList())
         val failed = phones.filterNot { d -> runCatching { BluetoothDevice::class.java.getMethod("removeBond").invoke(d) as Boolean }.getOrDefault(false) }
-        if (failed.isEmpty()) Phone.forget(this)
+        if (failed.isEmpty()) { Phone.forget(this); Recent.clear(this) }
         AlertDialog.Builder(this).setMessage(when {
             phones.isEmpty() -> "No iPhone is paired. Check the watch's Bluetooth settings."
             failed.isEmpty() -> "Unpaired. Also forget the watch in the iPhone's Bluetooth settings."

@@ -36,9 +36,12 @@ class LinkService : Service() {
         }
     }
 
+    private val callHistory = CallHistory()
+
     override fun onCreate() {
         super.onCreate()
         registerReceiver(bluetoothSwitch, android.content.IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), Context.RECEIVER_EXPORTED)
+        registerReceiver(callHistory, android.content.IntentFilter(android.telephony.TelephonyManager.ACTION_PHONE_STATE_CHANGED), Context.RECEIVER_EXPORTED)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -57,5 +60,5 @@ class LinkService : Service() {
         return START_STICKY
     }
 
-    override fun onDestroy() { unregisterReceiver(bluetoothSwitch); link?.stop(); link = null; LinkLog.log("service stopped"); super.onDestroy() }
+    override fun onDestroy() { unregisterReceiver(bluetoothSwitch); unregisterReceiver(callHistory); link?.stop(); link = null; LinkLog.log("service stopped"); super.onDestroy() }
 }

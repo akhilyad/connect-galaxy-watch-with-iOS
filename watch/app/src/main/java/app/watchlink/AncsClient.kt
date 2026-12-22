@@ -397,6 +397,7 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         inFlight = null
         watchdog.removeCallbacks(requestTimeout)
         misses = 0
+        remember(uid, attrs)
         deliver(uid, attrs)
         pump(g)
     }
@@ -462,6 +463,15 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         return bundle.substringAfterLast('.').ifEmpty { "iPhone" }
     }
 
+    /** Keeps messages for the Messages screen. Incoming calls go to the call history instead. */
+    private fun remember(uid: Long, a: Map<Int, String>) {
+        val title = a[1].orEmpty()
+        if (meta[uid]?.get(1) == 1) { CallHistory.callerName = title; return }
+        val app = appName(a[0].orEmpty())
+        Recent.add(ctx, Recent.Item(System.currentTimeMillis(), app, title.ifEmpty { app },
+            listOf(a[2].orEmpty(), a[3].orEmpty()).filter { it.isNotEmpty() }.joinToString("\n")))
+    }
+
     private fun deliver(uid: Long, a: Map<Int, String>, update: Boolean = false, checked: Boolean = false) {
         val (flags, category) = meta[uid]?.let { it[0] to it[1] } ?: (0 to 0)
         if (category == 1 && !update && !checked && CallControl.audioLink(ctx)) {
@@ -481,7 +491,7 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         val channel = if (category == 1) CALL_CHANNEL else if (flags and 1 != 0) QUIET_CHANNEL else CHANNEL   // flag bit 0 = the iPhone delivered it silently
         val title = a[1].orEmpty().ifEmpty { app }
         val text = listOf(a[2].orEmpty(), a[3].orEmpty()).filter { it.isNotEmpty() }.joinToString("\n")   // subtitle + message
-        val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, RecentActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val b = Notification.Builder(ctx, channel)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setLargeIcon(appIcon(bundle) ?: appAvatar(app))

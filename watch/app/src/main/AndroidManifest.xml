@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <!-- To add the iPhone's calls to the watch's call history; reading is needed to be told the number. -->
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.WRITE_CALL_LOG" />
     <uses-permission android:name="android.permission.BODY_SENSORS" />
     <uses-permission android:name="android.permission.BODY_SENSORS_BACKGROUND" />
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
@@ -39,6 +42,7 @@
         <receiver android:name=".AncsActionReceiver" android:exported="false" />
         <activity android:name=".CallActivity" android:exported="false" android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTop" android:excludeFromRecents="true" />
         <activity android:name=".InCallActivity" android:exported="false" android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTop" android:excludeFromRecents="true" />
+        <activity android:name=".RecentActivity" android:exported="false" android:label="Messages" />
         <activity android:name=".MusicActivity" android:exported="false" android:label="Music" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
