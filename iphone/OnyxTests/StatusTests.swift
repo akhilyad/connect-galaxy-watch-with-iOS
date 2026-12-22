@@ -28,7 +28,7 @@ final class StatusTests: XCTestCase {
 
     func testEachAlertProblemHasItsOwnFix() {
         XCTAssertEqual(channel(.alerts, status(["alerts": "0"])).fix, .bluetoothSettings)
-        XCTAssertEqual(channel(.alerts, status(["shown": "0"])).summary, "Hidden on watch")
+        XCTAssertEqual(channel(.alerts, status(["shown": "0"])).summary, "Not showing")
         XCTAssertEqual(channel(.calls, status(["audio": "0"])).level, .warn)
         XCTAssertEqual(channel(.health, status(["lastheart": "1797900000000"])).summary, "Gone quiet")
     }

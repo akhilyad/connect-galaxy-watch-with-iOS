@@ -1,53 +1,65 @@
 import SwiftUI
 
-/// Near-black, one hairline, and colour only where it means something.
+/// Near-black and white. Mint is the link itself, blue is the body's data, amber and coral are trouble. Nothing else has colour.
 enum Theme {
-    static let ground = Color(red: 0.027, green: 0.031, blue: 0.039)
-    static let card = Color(red: 0.071, green: 0.078, blue: 0.094)
-    static let line = Color.white.opacity(0.09)
-    static let quiet = Color(red: 0.61, green: 0.64, blue: 0.69)
-    static let accent = Color(red: 0.56, green: 0.75, blue: 1.0)
+    static let ground = Color(red: 0.020, green: 0.024, blue: 0.031)
+    static let card = Color(red: 0.075, green: 0.082, blue: 0.098)
+    static let line = Color.white.opacity(0.11)
+    static let quiet = Color(red: 0.64, green: 0.67, blue: 0.72)
     static let good = Color(red: 0.36, green: 0.93, blue: 0.69)
     static let warn = Color(red: 1.0, green: 0.74, blue: 0.33)
-    static let bad = Color(red: 1.0, green: 0.42, blue: 0.40)
+    static let bad = Color(red: 1.0, green: 0.47, blue: 0.44)
+    static let body = Color(red: 0.45, green: 0.69, blue: 1.0)
 
     static func color(_ l: Level) -> Color { switch l { case .good: good; case .unknown: quiet; case .warn: warn; case .bad: bad } }
 
-    static let spring = Animation.spring(response: 0.42, dampingFraction: 0.82)
+    static let spring = Animation.spring(response: 0.42, dampingFraction: 0.84)
 }
 
-extension Font {
-    /// Big readings: narrow, so a long number still fits next to its unit.
-    static let reading = Font.system(.largeTitle, design: .default, weight: .semibold).width(.condensed).monospacedDigit()
-    static let headline2 = Font.system(.title, weight: .semibold).width(.condensed)
+/// Big condensed type that still follows the text size chosen in Settings, up to a limit where words stop fitting.
+private struct Display: ViewModifier {
+    let size: CGFloat
+    @ScaledMetric(relativeTo: .largeTitle) private var hundred: CGFloat = 100
+    func body(content: Content) -> some View {
+        content.font(.system(size: size * min(hundred / 100, 1.45), weight: .semibold).width(.condensed).monospacedDigit())
+    }
 }
 
 struct Card<Content: View>: View {
-    var tint: Color?
     @ViewBuilder var content: Content
     var body: some View {
         content
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: .rect(cornerRadius: 20))
-            .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(tint?.opacity(0.45) ?? Theme.line) }
+            .background(Theme.card, in: .rect(cornerRadius: 22))
+    }
+}
+
+/// A line of text with its trouble spelled out, never by colour alone.
+struct Notice: View {
+    let text: String
+    var level = Level.warn
+    var body: some View {
+        Label { Text(text).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: level.icon ?? "info.circle") }
+            .font(.subheadline.weight(.medium)).foregroundStyle(Theme.color(level))
     }
 }
 
 struct Screen<Content: View>: View {
-    let title: String
+    var title: String?
     @ViewBuilder var content: Content
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) { content }
-                    .padding(.horizontal, 18).padding(.bottom, 28)
-                    .frame(maxWidth: 560).frame(maxWidth: .infinity)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if let title { Text(title).display(42).accessibilityAddTraits(.isHeader).padding(.top, 18).padding(.bottom, 6) }
+                content
             }
-            .background(Theme.ground)
-            .navigationTitle(title)
-            .toolbarBackground(Theme.ground, for: .navigationBar)
+            .padding(.horizontal, 18).padding(.bottom, 32)
+            .frame(maxWidth: 560).frame(maxWidth: .infinity)
         }
+        // Keeps scrolled text from running under the clock and the Dynamic Island.
+        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 0).background(Theme.ground) }
+        .background(Theme.ground)
     }
 }
 
@@ -57,21 +69,34 @@ struct WideButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline)
-            .frame(maxWidth: .infinity, minHeight: 52)
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 54)
             .foregroundStyle(filled ? Theme.ground : .white)
-            .background(filled ? AnyShapeStyle(.white) : AnyShapeStyle(Color.white.opacity(0.09)), in: .rect(cornerRadius: 16))
+            .background(filled ? Color.white : Color.white.opacity(0.11), in: .rect(cornerRadius: 17))
             .opacity(enabled ? 1 : 0.4)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(Theme.spring, value: configuration.isPressed)
     }
 }
 
+/// For whole areas that can be tapped.
+struct PressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.contentShape(.rect).opacity(configuration.isPressed ? 0.6 : 1).animation(Theme.spring, value: configuration.isPressed)
+    }
+}
+
 extension View {
+    func display(_ size: CGFloat) -> some View { modifier(Display(size: size)) }
     func note() -> some View { font(.subheadline).foregroundStyle(Theme.quiet).fixedSize(horizontal: false, vertical: true) }
 }
 
 extension Date {
     var ago: String { Date.now.timeIntervalSince(self) < 60 ? "just now" : formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)) }
+}
+
+extension Level {
+    var icon: String? { switch self { case .good, .unknown: nil; case .warn: "exclamationmark.triangle.fill"; case .bad: "xmark.octagon.fill" } }
 }
 
 extension Channel.Kind {
