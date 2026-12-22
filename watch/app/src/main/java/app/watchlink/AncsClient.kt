@@ -44,6 +44,7 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         private val ENTITY_ATTRIBUTE: UUID = UUID.fromString("C6B2F38C-23AB-46D8-A6AB-A3A870BBD5D7")
         private val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
         private const val CATEGORY_MISSED_CALL = 2
+        private const val CATEGORY_CALL_IN_PROGRESS = 12   // not in Apple's list; seen while a call is going on
         private const val CHANNEL = "ancs2"
         private const val QUIET_CHANNEL = "ancs_quiet"
         private const val MEDIA_CHANNEL = "media"
@@ -340,6 +341,7 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         log("ANCS: event=$event flags=$flags category=$category uid=$uid")
         when (event) {
             0, 1 -> {
+                if (category == CATEGORY_CALL_IN_PROGRESS) return   // the watch's phone app already shows it
                 meta[uid] = intArrayOf(flags, category)
                 // A ringing call is never old news, unless the iPhone says so.
                 val old = catchUp.isOld(android.os.SystemClock.elapsedRealtime(), flags and 4 != 0) && !(category == 1 && flags and 4 == 0)
@@ -548,6 +550,7 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
             .setContentIntent(open)
             .setAutoCancel(true)
             .setShowWhen(true)
+            .setGroup("$channel $app")   // without one Android adds its own summary alert
             .addExtras(android.os.Bundle().apply { putString("android.substName", app) })   // shows the iPhone app's name where the system allows it
             .setCategory(if (category == 1) Notification.CATEGORY_CALL else Notification.CATEGORY_MESSAGE)
         val missed = category == CATEGORY_MISSED_CALL
