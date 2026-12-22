@@ -1,0 +1,54 @@
+name: Build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults: { run: { working-directory: watch } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: watch-app
+          path: watch/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 40
+    defaults: { run: { working-directory: iphone } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen generate
+      - name: Unit tests
+        run: |
+          set -euo pipefail
+          SIM=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r,l in sorted(d.items(), reverse=True) if "iOS" in r for x in l if x["name"].startswith("iPhone")))')
+          xcodebuild test -project WatchLink.xcodeproj -scheme WatchLink -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath "$RUNNER_TEMP/sim" CODE_SIGN_IDENTITY=- | tail -80
+      - name: Build for iPhone
+        run: |
+          set -euo pipefail
+          xcodebuild build -project WatchLink.xcodeproj -scheme WatchLink -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dev" CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO | tail -40
+          mkdir -p "$RUNNER_TEMP/pkg/Payload"
+          ditto "$RUNNER_TEMP/dev/Build/Products/Release-iphoneos/WatchLink.app" "$RUNNER_TEMP/pkg/Payload/WatchLink.app"
+          # Placeholder signature: it carries the Apple Health permission, so the tool that signs for a real iPhone can keep it.
+          codesign --force --sign - --entitlements WatchLink/WatchLink.entitlements "$RUNNER_TEMP/pkg/Payload/WatchLink.app"
+          codesign -d --entitlements - "$RUNNER_TEMP/pkg/Payload/WatchLink.app"
+          cd "$RUNNER_TEMP/pkg" && zip -qry WatchLink.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iphone-app
+          path: ${{ runner.temp }}/pkg/WatchLink.ipa
+          if-no-files-found: error

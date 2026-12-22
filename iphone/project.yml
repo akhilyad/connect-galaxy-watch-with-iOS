@@ -1,0 +1,55 @@
+name: WatchLink
+options:
+  bundleIdPrefix: app.watchlink
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "1"
+targets:
+  WatchLink:
+    type: application
+    platform: iOS
+    sources: [WatchLink]
+    info:
+      path: WatchLink/Info.plist
+      properties:
+        CFBundleDisplayName: WatchLink
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIBackgroundModes: [bluetooth-central]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSBluetoothAlwaysUsageDescription: "WatchLink connects to your Galaxy Watch over Bluetooth."
+        NSContactsUsageDescription: "Names and numbers go only to your watch, so you can call someone back from it."
+        NSHealthUpdateUsageDescription: "WatchLink saves heart rate and steps from your watch to Apple Health."
+        NSHealthShareUsageDescription: "WatchLink does not read your health data. It only adds readings from your watch."
+    entitlements:
+      path: WatchLink/WatchLink.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.watchlink.WatchLink
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  WatchLinkTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [WatchLinkTests]
+    dependencies:
+      - target: WatchLink
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  WatchLink:
+    build:
+      targets:
+        WatchLink: all
+    test:
+      targets: [WatchLinkTests]

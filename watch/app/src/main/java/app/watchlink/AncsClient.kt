@@ -1,0 +1,538 @@
+package app.watchlink
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothProfile
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.UUID
+import app.watchlink.tiles.MusicTileService
+
+/**
+ * The watch as a client of the iPhone's two Apple Bluetooth services, over one GATT connection:
+ *  - ANCS (notifications and calls): subscribe, fetch attributes, show on the watch, run positive/negative actions.
+ *  - AMS (media): track info and playback state become a MediaSession; transport buttons become Remote Commands.
+ * Identifiers and formats are from Apple's specifications (see docs/PROTOCOL.md). The watch must be bonded to the iPhone, and
+ * "Share System Notifications" must be on for it in iOS Settings > Bluetooth.
+ * All GATT writes go through one queue, because Android allows a single operation in flight.
+ */
+class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
+    companion object {
+        val ANCS: UUID = UUID.fromString("7905F431-B5CE-4E99-A40F-4B1E122D00D0")
+        private val NOTIFICATION_SOURCE: UUID = UUID.fromString("9FBF120D-6301-42D9-8C58-25E699A21DBD")
+        private val CONTROL_POINT: UUID = UUID.fromString("69D1D8F3-45E1-49A8-9821-9BBDFDAAD9D9")
+        private val DATA_SOURCE: UUID = UUID.fromString("22EAC6E9-24D6-4BB5-BE44-B36ACE7C7BFB")
+        private val AMS: UUID = UUID.fromString("89D3502B-0F36-433A-8EF4-C502AD55F8DC")
+        private val REMOTE_COMMAND: UUID = UUID.fromString("9B3C81D8-57B1-4A8A-B8DF-0E56F7CA51C2")
+        private val ENTITY_UPDATE: UUID = UUID.fromString("2F7CABCE-808D-411F-9A0C-BB92BA96C102")
+        private val ENTITY_ATTRIBUTE: UUID = UUID.fromString("C6B2F38C-23AB-46D8-A6AB-A3A870BBD5D7")
+        private val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+        private const val CATEGORY_MISSED_CALL = 2
+        private const val CHANNEL = "ancs2"
+        private const val QUIET_CHANNEL = "ancs_quiet"
+        private const val MEDIA_CHANNEL = "media"
+        private const val CALL_CHANNEL = "calls"
+
+        // AMS RemoteCommandID values (Apple AMS spec, Appendix Table A-1)
+        const val CMD_PLAY = 0; const val CMD_PAUSE = 1; const val CMD_TOGGLE = 2; const val CMD_NEXT = 3; const val CMD_PREVIOUS = 4
+        const val CMD_VOLUME_UP = 5; const val CMD_VOLUME_DOWN = 6
+
+        @Volatile var current: AncsClient? = null
+
+        private val APP_NAMES = mapOf(
+            "net.whatsapp.WhatsApp" to "WhatsApp", "com.apple.MobileSMS" to "Messages", "com.apple.mobilephone" to "Phone",
+            "com.apple.facetime" to "FaceTime", "com.apple.mobilemail" to "Mail", "com.google.Gmail" to "Gmail",
+            "com.burbn.instagram" to "Instagram", "ph.telegra.Telegraph" to "Telegram", "com.apple.mobilecal" to "Calendar",
+        )
+    }
+
+    private var gatt: BluetoothGatt? = null
+    private var control: BluetoothGattCharacteristic? = null
+    private var remote: BluetoothGattCharacteristic? = null
+    private var entityAttribute: BluetoothGattCharacteristic? = null
+    private val readQueue = ArrayDeque<Pair<Int, Int>>()   // (entity, attribute) for each outstanding Entity Attribute read, in order
+    private var lastTrackRead = 0L
+    private val rx = ByteArrayOutputStream()
+
+    // One GATT operation at a time.
+    private val ops = ArrayDeque<() -> Boolean>()
+    private var busy = false
+
+    /** Pending ANCS Control Point requests: (isAppRequest, uid, bundle id). One response outstanding at a time. */
+    private class Request(val app: Boolean, val uid: Long, val bundle: String)
+    private val queue = ArrayDeque<Request>()
+    private val watchdog = android.os.Handler(android.os.Looper.getMainLooper())
+    private val retried = HashSet<Long>()
+    private var requestTimeout = Runnable {}
+    private var lastDevice: BluetoothDevice? = null
+    private var misses = 0
+
+    private val meta = HashMap<Long, IntArray>()   // uid -> [eventFlags, categoryId]
+    private var inFlight: Request? = null
+    private var ready = false
+    private val prefs = ctx.getSharedPreferences("ancs-apps", Context.MODE_PRIVATE)
+    private val asked = HashSet<String>()
+    private val nm = ctx.getSystemService(NotificationManager::class.java)
+
+    // Media state
+    private var session: MediaSession? = null
+    private var title = ""; private var artist = ""; private var album = ""; private var durationMs = 0L
+    private var playState = PlaybackState.STATE_NONE; private var rate = 1f; private var positionMs = 0L
+
+    init {
+        current = this
+        // Channel settings cannot change once created, so the old silent "ancs" channel is replaced by new ones.
+        nm.deleteNotificationChannel("ancs")
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "iPhone notifications", NotificationManager.IMPORTANCE_HIGH).apply {
+            enableVibration(true); vibrationPattern = longArrayOf(0, 180, 90, 180)
+        })
+        nm.createNotificationChannel(NotificationChannel(QUIET_CHANNEL, "iPhone notifications (silent ones)", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(MEDIA_CHANNEL, "Now playing", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CALL_CHANNEL, "Incoming calls", NotificationManager.IMPORTANCE_HIGH))
+    }
+
+    // ---------------------------------------------------------------- connection
+
+    @Synchronized fun connect(device: BluetoothDevice) {
+        if (gatt != null) return
+        lastDevice = device
+        log("ANCS: opening a GATT client to the iPhone (bond=${device.bondState})")
+        gatt = device.connectGatt(ctx, false, callback, BluetoothDevice.TRANSPORT_LE)
+    }
+
+    @Synchronized fun close() {
+        runCatching { gatt?.close() }
+        gatt = null; control = null; remote = null; entityAttribute = null; inFlight = null; ready = false; busy = false
+        readQueue.clear()
+        NowPlaying.connected = false; NowPlaying.playing = false
+        ops.clear(); queue.clear()
+        session?.isActive = false
+        nm.cancel(7001)
+    }
+
+    private fun submit(op: () -> Boolean) { synchronized(ops) { ops.addLast(op); drain() } }
+    private fun drain() {
+        if (busy) return
+        val op = ops.removeFirstOrNull() ?: return
+        busy = true
+        val seq = ++opSeq
+        // A Bluetooth operation whose callback never arrives would otherwise block every later one.
+        watchdog.postDelayed({ synchronized(ops) { if (busy && opSeq == seq) { log("ANCS: a Bluetooth operation never finished, unblocking"); busy = false; drain() } } }, 3000)
+        if (!op()) { busy = false; drain() }
+    }
+    private var opSeq = 0
+    private fun opDone() { synchronized(ops) { busy = false; drain() } }
+
+    private fun write(c: BluetoothGattCharacteristic, bytes: ByteArray) = submit {
+        val rc = gatt?.writeCharacteristic(c, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+        if (rc != 0) log("ANCS: write rc=$rc")
+        rc == 0
+    }
+
+    private fun subscribeTo(c: BluetoothGattCharacteristic) = submit {
+        val g = gatt ?: return@submit false
+        g.setCharacteristicNotification(c, true)
+        val d = c.getDescriptor(CCCD) ?: return@submit false
+        g.writeDescriptor(d, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == 0
+    }
+
+    private fun registerMedia(eu: BluetoothGattCharacteristic) {
+        write(eu, byteArrayOf(0, 0, 1, 2))          // Player: name, playback info, volume
+        write(eu, byteArrayOf(1, 0, 1, 2, 3))       // Queue: index, count, shuffle, repeat
+        write(eu, byteArrayOf(2, 0, 1, 2, 3))       // Track: artist, album, title, duration
+    }
+
+    private val callback = object : BluetoothGattCallback() {
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            log("ANCS: gatt state=$newState status=$status")
+            if (newState == BluetoothProfile.STATE_CONNECTED) g.requestMtu(185)
+            else if (newState == BluetoothProfile.STATE_DISCONNECTED) close()
+        }
+
+        override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) { log("ANCS: mtu=$mtu"); g.discoverServices() }
+
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            log("ANCS: services found: " + g.services.joinToString { it.uuid.toString().take(8) })
+            val ancs = g.getService(ANCS)
+            NowPlaying.notifications = ancs != null
+            if (ancs == null) log("ANCS: service NOT available. Open iPhone Settings > Bluetooth, tap (i) next to this watch, and turn on Share System Notifications.")
+            else {
+                control = ancs.getCharacteristic(CONTROL_POINT)
+                // The spec says to subscribe to Data Source first, then Notification Source.
+                ancs.getCharacteristic(DATA_SOURCE)?.let { subscribeTo(it) }
+                ancs.getCharacteristic(NOTIFICATION_SOURCE)?.let { subscribeTo(it) }
+            }
+            g.getService(AMS)?.let { ams ->
+                remote = ams.getCharacteristic(REMOTE_COMMAND)
+                // The spec requires subscribing to Entity Update before writing to it.
+                ams.getCharacteristic(ENTITY_UPDATE)?.let { eu ->
+                    subscribeTo(eu)
+                    registerMedia(eu)
+                    // The iPhone may ignore early registrations; repeat once the link has settled.
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ log("AMS: registering again"); registerMedia(eu) }, 4000)
+                }
+                entityAttribute = ams.getCharacteristic(ENTITY_ATTRIBUTE)
+                // The iPhone does not push track changes to us, so ask for them directly once the link has settled and after each playback change.
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ refreshTrack() }, 3000)
+            } ?: log("AMS: media service not found")
+            submit { ready = true; NowPlaying.connected = true; runCatching { MusicTileService.refresh(ctx) }; log("ANCS: subscribed. Waiting for iPhone notifications and media."); pump(g); false }
+        }
+
+        /** iOS publishes ANCS only once Share System Notifications is on, so look again when it says its services changed. */
+        override fun onServiceChanged(g: BluetoothGatt) { log("ANCS: the iPhone's services changed"); if (!NowPlaying.notifications) g.discoverServices() }
+
+        override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
+            log("ANCS: subscribe ${d.characteristic.uuid.toString().take(8)} status=$status")
+            opDone()
+        }
+
+        override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
+            val which = readQueue.removeFirstOrNull()
+            if (which != null && status == BluetoothGatt.GATT_SUCCESS) applyEntity(which.first, which.second, String(value, Charsets.UTF_8))
+            else if (status != 0xA2) log("AMS: read of ${which ?: "?"} failed status=$status")   // 0xA2 just means the attribute is empty
+            opDone()
+        }
+
+        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+            if (c.uuid == ENTITY_UPDATE || c.uuid == ENTITY_ATTRIBUTE) log("AMS: write to ${c.uuid.toString().take(8)} status=$status")
+            if (c.uuid == CONTROL_POINT) log("ANCS: control point write status=$status")
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                log("ANCS: write to ${c.uuid.toString().take(8)} status=$status")
+                if (c.uuid == CONTROL_POINT) inFlight = null
+            }
+            opDone()
+        }
+
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
+            when (c.uuid) {
+                NOTIFICATION_SOURCE -> onEvent(g, value)
+                DATA_SOURCE -> { log("ANCS: data source ${value.size} bytes"); onData(g, value) }
+                ENTITY_UPDATE -> onEntityUpdate(value)
+                REMOTE_COMMAND -> log("AMS: supported commands ${value.joinToString { (it.toInt() and 0xFF).toString() }}")
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- notifications and calls (ANCS)
+
+    /** ActionID 0 = positive (for example Answer), 1 = negative (for example Decline). */
+    fun perform(uid: Long, action: Int) {
+        val c = control ?: return
+        write(c, ByteBuffer.allocate(6).order(ByteOrder.LITTLE_ENDIAN).put(2).putInt(uid.toInt()).put(action.toByte()).array())
+        log("ANCS: action $action on $uid")
+    }
+
+    private fun onEvent(g: BluetoothGatt, v: ByteArray) {
+        if (v.size < 8) return
+        val event = v[0].toInt() and 0xFF
+        val flags = v[1].toInt() and 0xFF
+        val category = v[2].toInt() and 0xFF
+        val uid = ByteBuffer.wrap(v, 4, 4).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFFFFFFL
+        log("ANCS: event=$event flags=$flags category=$category uid=$uid")
+        when (event) {
+            0, 1 -> {
+                meta[uid] = intArrayOf(flags, category)
+                if (flags and 4 == 0) { queue.addLast(Request(false, uid, "")); pump(g) }   // skip notifications from before we connected
+            }
+            2 -> { nm.cancel(uid.toInt()); meta.remove(uid); if (CallActivity.uid == uid) CallActivity.current?.finish() }
+        }
+    }
+
+    private fun pump(g: BluetoothGatt) {
+        if (!ready || inFlight != null) return
+        val req = queue.removeFirstOrNull() ?: return
+        val c = control ?: return
+        inFlight = req; rx.reset()
+        // If the iPhone's reply never completes, give up on this request so later notifications are not stuck behind it.
+        watchdog.removeCallbacks(requestTimeout)
+        requestTimeout = Runnable {
+            if (inFlight === req) {
+                log("ANCS: no reply for ${if (req.app) "app " + req.bundle else "notification " + req.uid}, moving on")
+                inFlight = null
+                if (!req.app && retried.add(req.uid)) queue.addFirst(Request(false, req.uid, ""))   // one retry
+                if (++misses >= 2) {
+                    // The session with the iPhone has gone stale (it can after several reconnects): open a fresh one.
+                    log("ANCS: the session looks stale, reconnecting")
+                    misses = 0
+                    val d = lastDevice
+                    close(); queue.clear()
+                    if (d != null) watchdog.postDelayed({ connect(d) }, 1500)
+                } else gatt?.let { pump(it) }
+            }
+        }
+        watchdog.postDelayed(requestTimeout, 4000)
+        val bytes = if (req.app) {
+            val id = req.bundle.toByteArray(Charsets.UTF_8)
+            ByteBuffer.allocate(id.size + 3).put(1).put(id).put(0).put(0).array()   // Get App Attributes: display name
+        } else {
+            val bb = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+            bb.put(0).putInt(req.uid.toInt())
+            bb.put(0)                                   // AppIdentifier
+            bb.put(1).putShort(100)                     // Title, max 100 bytes
+            bb.put(2).putShort(100)                     // Subtitle
+            bb.put(3).putShort(300)                     // Message
+            bb.put(5); bb.put(6); bb.put(7)             // Date, PositiveActionLabel, NegativeActionLabel
+            bb.array().copyOf(bb.position())
+        }
+        write(c, bytes)
+    }
+
+    private fun onData(g: BluetoothGatt, v: ByteArray) {
+        rx.write(v)
+        val b = rx.toByteArray()
+        val req = inFlight ?: return
+        if (req.app) return onAppData(g, b, req)
+        if (b.size < 5 || b[0].toInt() != 0) return
+        val uid = ByteBuffer.wrap(b, 1, 4).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFFFFFFL
+        var p = 5
+        val attrs = HashMap<Int, String>()
+        while (p + 3 <= b.size) {
+            val id = b[p].toInt() and 0xFF
+            val len = (b[p + 1].toInt() and 0xFF) or ((b[p + 2].toInt() and 0xFF) shl 8)
+            if (p + 3 + len > b.size) return          // more fragments to come
+            attrs[id] = String(b, p + 3, len, Charsets.UTF_8)
+            p += 3 + len
+        }
+        if (attrs.size < 6) return                    // wait until every requested attribute has arrived
+        inFlight = null
+        watchdog.removeCallbacks(requestTimeout)
+        misses = 0
+        deliver(uid, attrs)
+        pump(g)
+    }
+
+    private fun onAppData(g: BluetoothGatt, b: ByteArray, req: Request) {
+        if (b.isEmpty() || b[0].toInt() != 1) return
+        val nul = (1 until b.size).firstOrNull { b[it].toInt() == 0 } ?: return
+        val p = nul + 1
+        if (p + 3 > b.size) return
+        val len = (b[p + 1].toInt() and 0xFF) or ((b[p + 2].toInt() and 0xFF) shl 8)
+        if (p + 3 + len > b.size) return
+        val name = String(b, p + 3, len, Charsets.UTF_8)
+        if (name.isNotEmpty()) { prefs.edit().putString(req.bundle, name).apply(); log("ANCS: app ${req.bundle} is called \"$name\"") }
+        inFlight = null
+        pump(g)
+    }
+
+    // ------------------------------------------------------------ app icons
+    // iOS never sends an app's icon, only its bundle id. The icon is looked up once from Apple's public App Store
+    // lookup service (no account or key) and kept on the watch; until then a letter badge stands in.
+
+    private val iconDir by lazy { java.io.File(ctx.cacheDir, "icons").also { it.mkdirs() } }
+    private val iconsTried = HashSet<String>()
+    private fun iconFile(bundle: String) = java.io.File(iconDir, bundle.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".png")
+
+    private fun appIcon(bundle: String): android.graphics.Bitmap? =
+        iconFile(bundle).takeIf { it.exists() }?.let { android.graphics.BitmapFactory.decodeFile(it.path) }
+
+    private fun fetchIcon(bundle: String, done: () -> Unit) {
+        if (!iconsTried.add(bundle)) return
+        Thread {
+            runCatching {
+                val q = java.net.URL("https://itunes.apple.com/lookup?bundleId=" + java.net.URLEncoder.encode(bundle, "UTF-8"))
+                val conn = (q.openConnection() as java.net.HttpURLConnection).apply { connectTimeout = 8000; readTimeout = 8000 }
+                val url = org.json.JSONObject(conn.inputStream.bufferedReader().readText()).optJSONArray("results")
+                    ?.optJSONObject(0)?.optString("artworkUrl100").orEmpty()
+                if (url.isEmpty()) { log("ANCS: no App Store icon for $bundle"); return@runCatching }
+                val bytes = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply { connectTimeout = 8000; readTimeout = 8000 }.inputStream.readBytes()
+                iconFile(bundle).writeBytes(bytes)
+                log("ANCS: saved the icon for $bundle")
+                watchdog.post(done)
+            }.onFailure { log("ANCS: icon lookup for $bundle failed: ${it.javaClass.simpleName}"); iconsTried.remove(bundle) }
+        }.start()
+    }
+
+    /** A round letter badge in a colour derived from the app's name, standing in for the app's icon, which iOS never sends. */
+    private fun appAvatar(app: String): android.graphics.Bitmap {
+        val size = 128
+        val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        p.color = android.graphics.Color.HSVToColor(floatArrayOf((app.hashCode().mod(360)).toFloat(), 0.55f, 0.75f))
+        c.drawCircle(size / 2f, size / 2f, size / 2f, p)
+        p.color = android.graphics.Color.WHITE; p.textSize = 64f; p.textAlign = android.graphics.Paint.Align.CENTER; p.isFakeBoldText = true
+        c.drawText(app.firstOrNull()?.uppercase() ?: "i", size / 2f, size / 2f + 22f, p)
+        return bmp
+    }
+
+    private fun appName(bundle: String): String {
+        APP_NAMES[bundle]?.let { return it }
+        prefs.getString(bundle, null)?.let { return it }
+        if (bundle.isNotEmpty() && asked.add(bundle)) queue.addLast(Request(true, 0, bundle))   // learn it for next time
+        return bundle.substringAfterLast('.').ifEmpty { "iPhone" }
+    }
+
+    private fun deliver(uid: Long, a: Map<Int, String>, update: Boolean = false) {
+        val (flags, category) = meta[uid]?.let { it[0] to it[1] } ?: (0 to 0)
+        val app = appName(a[0].orEmpty())
+        log("ANCS: showing a notification from $app")
+        val bundle = a[0].orEmpty()
+        if (!update && bundle.isNotEmpty() && !iconFile(bundle).exists()) fetchIcon(bundle) { if (meta.containsKey(uid)) deliver(uid, a, update = true) }
+        val channel = if (category == 1) CALL_CHANNEL else if (flags and 1 != 0) QUIET_CHANNEL else CHANNEL   // flag bit 0 = the iPhone delivered it silently
+        val title = a[1].orEmpty().ifEmpty { app }
+        val text = listOf(a[2].orEmpty(), a[3].orEmpty()).filter { it.isNotEmpty() }.joinToString("\n")   // subtitle + message
+        val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val b = Notification.Builder(ctx, channel)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setLargeIcon(appIcon(bundle) ?: appAvatar(app))
+            .setOnlyAlertOnce(update)   // swapping in the real icon later must not buzz again
+            .setContentTitle(title)
+            .setContentText(text.substringBefore('\n'))
+            .setStyle(Notification.BigTextStyle().bigText(text.ifEmpty { title }))
+            .setSubText(app)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setShowWhen(true)
+            .addExtras(android.os.Bundle().apply { putString("android.substName", app) })   // shows the iPhone app's name where the system allows it
+            .setCategory(if (category == 1) Notification.CATEGORY_CALL else Notification.CATEGORY_MESSAGE)
+        val missed = category == CATEGORY_MISSED_CALL
+        fun action(id: Int, label: String): Notification.Action {
+            if (missed && id == 0) {
+                // Call back from the watch: opens the watch's own call screen, which dials and shows the call.
+                val i = Intent(ctx, InCallActivity::class.java).putExtra("who", a[1].orEmpty()).putExtra("dial", true).putExtra("uid", uid)
+                val pi = PendingIntent.getActivity(ctx, (uid.toInt() * 2) + id, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                return Notification.Action.Builder(null, label, pi).build()
+            }
+            val i = Intent(ctx, AncsActionReceiver::class.java).putExtra("uid", uid).putExtra("action", id)
+            val pi = PendingIntent.getBroadcast(ctx, (uid.toInt() * 2) + id, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            return Notification.Action.Builder(null, label, pi).build()
+        }
+        if (flags and 8 != 0) b.addAction(action(0, a[6].orEmpty().ifEmpty { "OK" }))
+        if (flags and 16 != 0) b.addAction(action(1, a[7].orEmpty().ifEmpty { "Dismiss" }))
+        if (category == 1) {
+            // An incoming call gets a full-screen screen with big Answer and Decline buttons, even when the watch screen is off.
+            val i = Intent(ctx, CallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra("uid", uid).putExtra("caller", a[1].orEmpty().ifEmpty { a[3].orEmpty() }.ifEmpty { "Unknown" })
+                .putExtra("detail", a[3].orEmpty().takeIf { it != a[1] }.orEmpty())
+                .putExtra("pos", flags and 8 != 0).putExtra("neg", flags and 16 != 0)
+                .putExtra("posLabel", a[6].orEmpty().ifEmpty { "Answer" }).putExtra("negLabel", a[7].orEmpty().ifEmpty { "Decline" })
+            b.setFullScreenIntent(PendingIntent.getActivity(ctx, uid.toInt(), i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE), true)
+            log("call: watch phone system has the call = ${CallControl.hasCall(ctx)}")
+            log("ANCS: incoming call (answer=${flags and 8 != 0}, decline=${flags and 16 != 0})")
+        }
+        nm.notify(uid.toInt(), b.build())
+    }
+
+    // ---------------------------------------------------------------- media (AMS)
+
+    /** Sends a Remote Command to the iPhone's active player (see CMD_* constants). */
+    fun mediaCommand(id: Int) {
+        val c = remote ?: return log("AMS: no remote command characteristic")
+        write(c, byteArrayOf(id.toByte()))
+        log("AMS: command $id")
+    }
+
+    /** Reads the current track's title, artist, album and duration straight from the iPhone. */
+    private fun refreshTrack() {
+        val ea = entityAttribute ?: return
+        lastTrackRead = System.currentTimeMillis()
+        for (attr in intArrayOf(2, 0, 1, 3)) {       // title, artist, album, duration
+            write(ea, byteArrayOf(2, attr.toByte()))
+            submit { readQueue.addLast(2 to attr); gatt?.readCharacteristic(ea) == true }
+        }
+        submit { publishMedia(); false }
+    }
+
+    private fun onEntityUpdate(v: ByteArray) {
+        if (v.size < 3) return
+        val entity = v[0].toInt() and 0xFF
+        val attr = v[1].toInt() and 0xFF
+        val value = String(v, 3, v.size - 3, Charsets.UTF_8)
+        log("AMS: entity=$entity attribute=$attr updated")
+        if (v[2].toInt() and 1 != 0) log("AMS: value for entity $entity attribute $attr was truncated")
+        applyEntity(entity, attr, value)
+        publishMedia()
+    }
+
+    private fun applyEntity(entity: Int, attr: Int, value: String) {
+        when (entity) {
+            0 -> when (attr) {                       // Player
+                1 -> { val before = playState; parsePlayback(value); if (before != playState || System.currentTimeMillis() - lastTrackRead > 8000) refreshTrack() }
+                2 -> log("AMS: volume $value")
+            }
+            2 -> when (attr) {                       // Track
+                0 -> artist = value
+                1 -> album = value
+                2 -> title = value
+                3 -> durationMs = ((value.toFloatOrNull() ?: 0f) * 1000).toLong()
+            }
+        }
+    }
+
+    private fun parsePlayback(value: String) {
+        val p = value.split(',')
+        if (p.size < 3) return
+        playState = when (p[0].toIntOrNull()) {
+            0 -> PlaybackState.STATE_PAUSED; 1 -> PlaybackState.STATE_PLAYING
+            2 -> PlaybackState.STATE_REWINDING; 3 -> PlaybackState.STATE_FAST_FORWARDING
+            else -> PlaybackState.STATE_NONE
+        }
+        rate = p[1].toFloatOrNull() ?: 1f
+        positionMs = ((p[2].toFloatOrNull() ?: 0f) * 1000).toLong()
+        log("AMS: playback state=${p[0]} rate=${p[1]} elapsed=${p[2]}s")
+    }
+
+    private fun publishMedia() {
+        NowPlaying.title = title; NowPlaying.artist = artist; NowPlaying.playing = playState == PlaybackState.STATE_PLAYING
+        NowPlaying.connected = true
+        NowPlaying.positionMs = positionMs; NowPlaying.durationMs = durationMs; NowPlaying.rate = rate
+        NowPlaying.stamp = android.os.SystemClock.elapsedRealtime()
+        runCatching { MusicTileService.refresh(ctx) }
+        val s = session ?: MediaSession(ctx, "WatchLink").also { ms ->
+            ms.setCallback(object : MediaSession.Callback() {
+                override fun onPlay() = mediaCommand(CMD_PLAY)
+                override fun onPause() = mediaCommand(CMD_PAUSE)
+                override fun onSkipToNext() = mediaCommand(CMD_NEXT)
+                override fun onSkipToPrevious() = mediaCommand(CMD_PREVIOUS)
+            })
+            session = ms
+        }
+        s.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, title)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, artist).putString(MediaMetadata.METADATA_KEY_ALBUM, album)
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs).build())
+        s.setPlaybackState(PlaybackState.Builder()
+            .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
+                PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS)
+            .setState(playState, positionMs, rate).build())
+        s.isActive = title.isNotEmpty() || playState != PlaybackState.STATE_NONE
+        if (title.isEmpty()) return
+        fun act(label: String, cmd: Int): Notification.Action {
+            val i = Intent(ctx, AncsActionReceiver::class.java).putExtra("media", cmd)
+            val pi = PendingIntent.getBroadcast(ctx, 9000 + cmd, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            return Notification.Action.Builder(null, label, pi).build()
+        }
+        val playing = playState == PlaybackState.STATE_PLAYING
+        val n = Notification.Builder(ctx, MEDIA_CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(title).setContentText(listOf(artist, album).filter { it.isNotEmpty() }.joinToString(" · "))
+            .setOngoing(playing)
+            .addAction(act("Previous", CMD_PREVIOUS))
+            .addAction(act(if (playing) "Pause" else "Play", if (playing) CMD_PAUSE else CMD_PLAY))
+            .addAction(act("Next", CMD_NEXT))
+            .setStyle(Notification.MediaStyle().setMediaSession(s.sessionToken).setShowActionsInCompactView(0, 1, 2))
+            .build()
+        nm.notify(7001, n)
+    }
+}
+
+class AncsActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val client = AncsClient.current ?: return
+        if (intent.hasExtra("media")) client.mediaCommand(intent.getIntExtra("media", 2))
+        else client.perform(intent.getLongExtra("uid", 0), intent.getIntExtra("action", 0))
+    }
+}
