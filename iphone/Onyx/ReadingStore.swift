@@ -2,6 +2,7 @@ import Foundation
 
 struct HeartReading: Equatable { let date: Date; let bpm: Double }
 struct HourHeart: Equatable, Identifiable { let hour: Int; let low, average, high: Double; var id: Int { hour } }
+struct HourSteps: Equatable, Identifiable { let hour: Int; let count: Int; var id: Int { hour } }
 struct StepReading: Equatable { let start: Date; let end: Date; let count: Int }
 
 /// The watch's files as they arrive on this phone: Application Support/Readings/<yyyyMMdd>/hr.csv and steps.csv.
@@ -83,9 +84,13 @@ struct ReadingStore {
         }.sorted { $0.hour < $1.hour }
     }
 
-    func stepsToday(now: Date = .now) -> Int {
+    func stepsToday(now: Date = .now) -> Int { stepsByHour(now: now).map(\.count).reduce(0, +) }
+
+    func stepsByHour(now: Date = .now) -> [HourSteps] {
         let start = Calendar.current.startOfDay(for: now)
-        return names().suffix(6).filter { $0.hasSuffix("/steps.csv") }
-            .flatMap { lines($0, from: 0).lines.compactMap(Self.steps) }.filter { $0.start >= start }.map(\.count).reduce(0, +)
+        let today = names().suffix(6).filter { $0.hasSuffix("/steps.csv") }
+            .flatMap { lines($0, from: 0).lines.compactMap(Self.steps) }.filter { $0.start >= start }
+        return Dictionary(grouping: today) { Calendar.current.component(.hour, from: $0.start) }
+            .map { HourSteps(hour: $0, count: $1.map(\.count).reduce(0, +)) }.sorted { $0.hour < $1.hour }
     }
 }

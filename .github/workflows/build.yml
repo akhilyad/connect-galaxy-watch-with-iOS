@@ -41,15 +41,25 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/shots"
-          SIM=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; n=[x for r,l in sorted(d.items(), reverse=True) if "iOS" in r for x in l]; print(next(x["udid"] for x in n if x["name"].endswith("Pro Max")))')
-          xcrun simctl bootstatus "$SIM" -b >/dev/null
-          xcrun simctl status_bar "$SIM" override --time 9:41 --batteryState charged --batteryLevel 100
-          xcrun simctl install "$SIM" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Onyx.app"
-          for s in good:link trouble:link good:alerts good:health good:repair good:hello good:pair; do
-            xcrun simctl launch --terminate-running-process "$SIM" app.watchlink.Onyx -demo "${s%:*}" -screen "${s#*:}" >/dev/null
-            sleep 5
-            xcrun simctl io "$SIM" screenshot "$RUNNER_TEMP/shots/${s#*:}-${s%:*}.png"
+          # The largest iPhone and the smaller iPhone 16, each with its own prefix, then once with very large text.
+          shoot() { # simulator, prefix, screens
+            local sim=$1 prefix=$2; shift 2
+            for s in "$@"; do
+              xcrun simctl status_bar "$sim" override --time "$(date +%-I:%M)" --batteryState charged --batteryLevel 100
+              xcrun simctl launch --terminate-running-process "$sim" app.watchlink.Onyx -demo "${s%:*}" -screen "${s#*:}" >/dev/null
+              sleep 5
+              xcrun simctl io "$sim" screenshot "$RUNNER_TEMP/shots/$prefix${s#*:}-${s%:*}.png"
+            done
+          }
+          find_sim() { xcrun simctl list devices available -j | python3 -c 'import json,re,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r,l in sorted(d.items(), reverse=True) if "iOS" in r for x in l if re.fullmatch(sys.argv[1], x["name"])))' "$1"; }
+          for want in "iPhone .*Pro Max=" "iPhone 1[67]=small-"; do
+            SIM=$(find_sim "${want%=*}")
+            xcrun simctl bootstatus "$SIM" -b >/dev/null
+            xcrun simctl install "$SIM" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Onyx.app"
+            shoot "$SIM" "${want#*=}" good:link trouble:link good:alerts good:health good:repair good:hello good:pair
           done
+          xcrun simctl ui "$SIM" content_size accessibility-large
+          shoot "$SIM" large- trouble:link good:alerts good:repair good:pair
       - name: Build for iPhone
         run: |
           set -euo pipefail

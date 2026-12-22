@@ -25,10 +25,12 @@ enum Demo {
     static func fill(_ m: AppModel) {
         m.onboarded = screen != "hello" && screen != "pair"
         if m.onboarded { m.watch.demo(status, apps: [("net.whatsapp.WhatsApp", "WhatsApp"), ("com.apple.MobileSMS", "Messages"), ("com.apple.mobilemail", "Mail")].map { SeenApp(id: $0.0, name: $0.1) }) }
-        let hourly = (7...17).map { h in let b = 64 + Double((h * 37) % 23); return HourHeart(hour: h, low: b - 7, average: b, high: b + 12 + Double((h * 13) % 17)) }
-        let history = [("message", "shown", 4), ("message", "shown", 31), ("call", "phoneapp", 120), ("alert", "quiet", 170), ("missed", "shown", 240)]
+        let hours = 6...max(12, Calendar.current.component(.hour, from: .now))
+        let hourly = hours.map { h in let b = 64 + Double((h * 37) % 23); return HourHeart(hour: h, low: b - 7, average: b, high: b + 12 + Double((h * 13) % 17)) }
+        let stepHours = hours.map { HourSteps(hour: $0, count: 120 + ($0 * 347) % 910) }
+        let history = [("message", "shown", 4), ("message", "shown", 31), ("call", "phoneapp", 120), ("alert", "quiet", 170), ("missed", "shown", 240), ("message", "shown", 255), ("message", "shown", 330), ("alert", "muted", 395), ("message", "shown", 460)]
             .map { LogRecord(t: .route, id: "\($0.2)", at: .now - Double($0.2) * 60, kind: $0.0, outcome: mode == "trouble" ? "blocked" : $0.1) }
-        m.demo(heart: HeartReading(date: .now - 420, bpm: 71), hourly: hourly, steps: 6284, history: history)
+        m.demo(heart: HeartReading(date: .now - 420, bpm: 71), hourly: hourly, stepHours: stepHours, history: history)
     }
 }
 #endif
