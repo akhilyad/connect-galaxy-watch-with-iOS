@@ -33,6 +33,8 @@ import app.watchlink.tiles.MusicTileService
 class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
     companion object {
         val ANCS: UUID = UUID.fromString("7905F431-B5CE-4E99-A40F-4B1E122D00D0")
+        /** Services only Apple devices offer: notifications, media, and Continuity, which is there even when sharing is off. */
+        private val IPHONE_SERVICES get() = listOf(ANCS, AMS, UUID.fromString("D0611E78-BBB4-4591-A5F8-487910AE4366"))
         private val NOTIFICATION_SOURCE: UUID = UUID.fromString("9FBF120D-6301-42D9-8C58-25E699A21DBD")
         private val CONTROL_POINT: UUID = UUID.fromString("69D1D8F3-45E1-49A8-9821-9BBDFDAAD9D9")
         private val DATA_SOURCE: UUID = UUID.fromString("22EAC6E9-24D6-4BB5-BE44-B36ACE7C7BFB")
@@ -107,15 +109,67 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
 
     // ---------------------------------------------------------------- connection
 
+    private val adapter = ctx.getSystemService(android.bluetooth.BluetoothManager::class.java).adapter
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val notIphones = HashSet<String>()      // paired devices that turned out to be something else, such as an Android phone
+    private var pending: BluetoothDevice? = null    // connected to us while another device was still being checked
+    private var linkUp = false
+    private var waiting = false                     // the open client is a background wait, not a direct attempt
+    private var refreshed = false                   // the iPhone's services were already looked up afresh on this link
+    private var attempt = 0
+    private var stopped = false
+
+    /** Called when a paired device has connected to the watch, so a direct connection is quick. */
     @Synchronized fun connect(device: BluetoothDevice) {
-        if (gatt != null) return
-        lastDevice = device
-        log("ANCS: opening a GATT client to the iPhone (bond=${device.bondState})")
-        gatt = device.connectGatt(ctx, false, callback, BluetoothDevice.TRANSPORT_LE)
+        if (stopped || device.address in notIphones) return
+        if (gatt != null) {
+            if (device.address != lastDevice?.address) { pending = device; return }
+            // A background wait normally notices by itself that the iPhone is here. Step in only when it doesn't.
+            if (!linkUp && waiting) { main.removeCallbacks(hurry); main.postDelayed(hurry, 3000) }
+            return
+        }
+        open(device, background = false)
     }
+    private val hurry = Runnable {
+        synchronized(this@AncsClient) { val d = lastDevice; if (!stopped && !linkUp && waiting && d != null) { close(); open(d, background = false) } }
+    }
+
+    /** Connects to the remembered iPhone. No app is needed on the iPhone for this. */
+    @Synchronized fun reconnect() {
+        main.removeCallbacks(reconnectTask)
+        if (stopped || linkUp) return
+        val device = Phone.paired(ctx, adapter) ?: return
+        close()
+        val background = Reconnect.inBackground(attempt)
+        attempt++
+        open(device, background)
+        if (background) main.postDelayed(reconnectTask, Reconnect.BACKGROUND_RESTART_MS)
+    }
+    private val reconnectTask = Runnable { reconnect() }
+
+    private fun open(device: BluetoothDevice, background: Boolean) {
+        lastDevice = device
+        waiting = background
+        log("ANCS: connecting to the iPhone (bond=${device.bondState}${if (background) ", in the background" else ""})")
+        gatt = device.connectGatt(ctx, background, callback, BluetoothDevice.TRANSPORT_LE)
+    }
+
+    /** Ends the connection for good; a new client is made when the service starts again. */
+    @Synchronized fun shutdown() { stopped = true; main.removeCallbacksAndMessages(null); close() }
+
+    /** iOS shows its notification service only to accessories the user allows, and Android caches the old list, so look again. */
+    private fun rediscover(g: BluetoothGatt) {
+        synchronized(ops) { ops.clear(); busy = false }
+        // Not a public call. When Android refuses it, the plain lookup below still runs.
+        runCatching { BluetoothGatt::class.java.getMethod("refresh").invoke(g) }
+        main.postDelayed({ if (g === gatt && linkUp) g.discoverServices() }, 500)
+    }
+    private val lookAgain = Runnable { gatt?.let { if (linkUp && !NowPlaying.notifications) rediscover(it) } }
 
     @Synchronized fun close() {
         runCatching { gatt?.close() }
+        linkUp = false; refreshed = false; NowPlaying.notifications = false
+        main.removeCallbacks(lookAgain)
         gatt = null; control = null; remote = null; entityAttribute = null; inFlight = null; ready = false; busy = false
         readQueue.clear()
         NowPlaying.connected = false; NowPlaying.playing = false
@@ -158,17 +212,32 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (g !== gatt) { runCatching { g.close() }; return }
             log("ANCS: gatt state=$newState status=$status")
-            if (newState == BluetoothProfile.STATE_CONNECTED) g.requestMtu(185)
-            else if (newState == BluetoothProfile.STATE_DISCONNECTED) close()
+            if (newState == BluetoothProfile.STATE_CONNECTED) { linkUp = true; main.removeCallbacks(reconnectTask); g.requestMtu(185) }
+            else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                close()
+                main.removeCallbacks(reconnectTask)
+                if (!stopped) main.postDelayed(reconnectTask, Reconnect.delayMs(attempt))
+            }
         }
 
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) { log("ANCS: mtu=$mtu"); g.discoverServices() }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
             log("ANCS: services found: " + g.services.joinToString { it.uuid.toString().take(8) })
+            if (IPHONE_SERVICES.none { g.getService(it) != null }) {
+                log("ANCS: this device is not an iPhone, leaving it alone")
+                val next = synchronized(this@AncsClient) { notIphones.add(g.device.address); close(); pending.also { pending = null } }
+                if (next != null) connect(next) else reconnect()
+                return
+            }
+            if (g.device.bondState == BluetoothDevice.BOND_BONDED) Phone.save(ctx, g.device.address)
+            attempt = 0
             val ancs = g.getService(ANCS)
             NowPlaying.notifications = ancs != null
+            main.removeCallbacks(lookAgain)
+            if (ancs == null) main.postDelayed(lookAgain, 60_000)
             if (ancs == null) log("ANCS: service NOT available. Open iPhone Settings > Bluetooth, tap (i) next to this watch, and turn on Share System Notifications.")
             else {
                 control = ancs.getCharacteristic(CONTROL_POINT)
@@ -197,6 +266,12 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
             log("ANCS: subscribe ${d.characteristic.uuid.toString().take(8)} status=$status")
+            if (status != BluetoothGatt.GATT_SUCCESS && d.characteristic.uuid == NOTIFICATION_SOURCE) {
+                // Usually an outdated list of services, for example after the iPhone restarted.
+                NowPlaying.notifications = false
+                if (!refreshed) { refreshed = true; rediscover(g); return }
+                main.removeCallbacks(lookAgain); main.postDelayed(lookAgain, 60_000)
+            }
             opDone()
         }
 

@@ -21,10 +21,16 @@ GitHub Actions builds both apps on every push: `watch-app` (an `.apk`) and `ipho
 
 ## Pairing
 
-1. Open WatchLink on the watch and allow what it asks for.
-2. Open WatchLink on the iPhone, tap **Find the watch**, then **Pair**.
-3. On the iPhone: Settings > Bluetooth > (i) next to the watch > **Share System Notifications**.
+No app is needed on the iPhone for notifications, calls and music:
+
+1. Turn off Bluetooth on any other phone paired with the watch. The watch may stay invisible while it is connected to one.
+2. On the watch, open WatchLink, allow what it asks for and tap **Pair iPhone**.
+3. On the iPhone: Settings > Bluetooth, tap the watch, then **Pair**. Allow notifications if it asks.
+4. Tap (i) next to the watch and turn on **Share System Notifications**.
+5. For call audio on the watch, tap the watch once more in that list.
+
+The iPhone app is only for saving heart rate and steps to Apple Health. In it, tap **Find the watch**, then **Pair**.
 
 ## Credit
 
-The Bluetooth, call and music code is adapted from [galaxy-watch-ios](https://github.com/asp616848/galaxy-watch-ios) by Abhijeet Shashwat, MIT licence, in `THIRD_PARTY_LICENSE`.
+The Bluetooth, call and music code is adapted from [galaxy-watch-ios](https://github.com/asp616848/galaxy-watch-ios) by Abhijeet Shashwat, MIT licence, in `THIRD_PARTY_LICENSE`. Pairing from the iPhone's own Bluetooth settings follows the approach of [Galaxios](https://github.com/sherifrahim/galaxios).

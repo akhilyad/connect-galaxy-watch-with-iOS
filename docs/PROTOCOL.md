@@ -1,6 +1,6 @@
 # Bluetooth protocol
 
-The watch is a GATT server for the service below, and over the same paired link a GATT client of the iPhone's ANCS and AMS services.
+The watch is a GATT server for the service below, and over the same paired link a GATT client of the iPhone's ANCS and AMS services. ANCS and AMS need no app on the iPhone: while pairing, the watch advertises an ANCS solicitation and its name, which lists it in the iPhone's Bluetooth settings. Later the watch reconnects to the paired iPhone itself.
 
 Service `0b1f5c3a-7d2e-4a96-8c41-5e3a9d0f1a00`: Control `…1a01` (write), Data `…1a02` (notify), Status `…1a03` (read). All need an encrypted link. Integers are little-endian.
 

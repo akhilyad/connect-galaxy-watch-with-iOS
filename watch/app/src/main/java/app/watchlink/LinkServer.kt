@@ -36,6 +36,9 @@ class LinkServer(private val ctx: Context, private val log: (String) -> Unit) {
         val DATA: UUID = UUID.fromString("0b1f5c3a-7d2e-4a96-8c41-5e3a9d0f1a02")
         val STATUS: UUID = UUID.fromString("0b1f5c3a-7d2e-4a96-8c41-5e3a9d0f1a03")
         val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+        private const val PAIRING_MS = 3 * 60_000L
+        /** The running link, for the home screen's Pair button. */
+        @Volatile var current: LinkServer? = null
     }
 
     private val manager = ctx.getSystemService(BluetoothManager::class.java)
@@ -57,8 +60,48 @@ class LinkServer(private val ctx: Context, private val log: (String) -> Unit) {
             val d: BluetoothDevice = i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE) ?: return
             val state = i.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1)
             log("bond state=$state")
-            if (state == BluetoothDevice.BOND_BONDED) ancs.connect(d)
+            // Other accessories, such as earbuds, also pair with the watch. Only follow devices that connected to this app.
+            if (state != BluetoothDevice.BOND_BONDED || d.address !in connected) return
+            stopPairing()
+            ancs.connect(d)
         }
+    }
+    private val connected = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /**
+     * Makes the watch show up in the iPhone's Settings > Bluetooth. iOS lists accessories that ask for its notification
+     * service (ANCS solicitation), and needs their name to list them. This way of pairing is known from the Galaxios project.
+     */
+    private val pairingCallback = object : AdvertiseCallback() {
+        override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) { log("pairing: visible to the iPhone") }
+        override fun onStartFailure(errorCode: Int) {
+            log("pairing: advertising failed: $errorCode")
+            stopPairing()
+            Pairing.error = if (errorCode == ADVERTISE_FAILED_DATA_TOO_LARGE) "The watch's name is too long. Shorten it in the watch's settings."
+                else "Bluetooth is busy. Turn it off and on again, then retry."
+        }
+    }
+    private val pairingTimeout = Runnable { log("pairing: timed out"); stopPairing() }
+
+    fun startPairing() {
+        stopPairing()
+        Pairing.error = null
+        val adv = manager.adapter.bluetoothLeAdvertiser ?: run { Pairing.error = "Turn on the watch's Bluetooth first."; return }
+        Pairing.name = manager.adapter.name.orEmpty()
+        Pairing.active = true
+        adv.startAdvertising(
+            AdvertiseSettings.Builder().setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+                .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH).setConnectable(true).setTimeout(0).build(),
+            AdvertiseData.Builder().setIncludeDeviceName(false).addServiceSolicitationUuid(ParcelUuid(AncsClient.ANCS)).build(),
+            AdvertiseData.Builder().setIncludeDeviceName(true).build(),
+            pairingCallback)
+        hintHandler.postDelayed(pairingTimeout, PAIRING_MS)
+    }
+
+    fun stopPairing() {
+        hintHandler.removeCallbacks(pairingTimeout)
+        Pairing.active = false
+        runCatching { manager.adapter.bluetoothLeAdvertiser?.stopAdvertising(pairingCallback) }
     }
 
     /** Every 10 minutes tells a subscribed iPhone there may be new data, which also wakes the iPhone app in the background. */
@@ -71,6 +114,8 @@ class LinkServer(private val ctx: Context, private val log: (String) -> Unit) {
     }
 
     fun start() {
+        current = this
+        ancs.reconnect()
         hintHandler.postDelayed(hint, 10 * 60_000L)
         ctx.registerReceiver(bondReceiver, android.content.IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED), Context.RECEIVER_EXPORTED)
         val srv = manager.openGattServer(ctx, callback) ?: run { log("could not open GATT server"); return }
@@ -96,10 +141,12 @@ class LinkServer(private val ctx: Context, private val log: (String) -> Unit) {
     }
 
     fun stop() {
+        if (current === this) current = null
+        stopPairing()
         hintHandler.removeCallbacksAndMessages(null)
         runCatching { manager.adapter.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback) }
         runCatching { server?.close() }
-        ancs.close()
+        ancs.shutdown()
         runCatching { ctx.unregisterReceiver(bondReceiver) }
         io.shutdownNow()
     }
@@ -107,8 +154,13 @@ class LinkServer(private val ctx: Context, private val log: (String) -> Unit) {
     private val callback = object : BluetoothGattServerCallback() {
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
             log("connection state=$newState status=$status")
-            if (newState == BluetoothGatt.STATE_CONNECTED && device.bondState == BluetoothDevice.BOND_BONDED) ancs.connect(device)
-            if (newState == BluetoothGatt.STATE_DISCONNECTED) { if (subscribed?.address == device.address) subscribed = null; sent.release() }
+            if (newState == BluetoothGatt.STATE_CONNECTED) {
+                connected.add(device.address)
+                if (device.bondState == BluetoothDevice.BOND_BONDED) { stopPairing(); ancs.connect(device) }
+                // Asking to pair is what brings up the question on the iPhone.
+                else if (Pairing.active && device.bondState == BluetoothDevice.BOND_NONE) log("pairing: asked the iPhone, started=${device.createBond()}")
+            }
+            if (newState == BluetoothGatt.STATE_DISCONNECTED) { connected.remove(device.address); if (subscribed?.address == device.address) subscribed = null; sent.release() }
         }
 
         override fun onMtuChanged(device: BluetoothDevice, mtu: Int) { mtus[device.address] = mtu; log("mtu=$mtu") }

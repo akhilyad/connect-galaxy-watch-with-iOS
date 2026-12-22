@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -25,6 +26,21 @@ class LinkService : Service() {
 
     private var link: LinkServer? = null
 
+    /** Turning Bluetooth off silently ends the link, so start it over when Bluetooth is back. */
+    private val bluetoothSwitch = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            when (i.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)) {
+                BluetoothAdapter.STATE_OFF -> { link?.stop(); link = null; LinkLog.log("Bluetooth is off") }
+                BluetoothAdapter.STATE_ON -> if (link == null) link = LinkServer(c, LinkLog::log).also { it.start() }
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        registerReceiver(bluetoothSwitch, android.content.IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), Context.RECEIVER_EXPORTED)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -41,5 +57,5 @@ class LinkService : Service() {
         return START_STICKY
     }
 
-    override fun onDestroy() { link?.stop(); link = null; LinkLog.log("service stopped"); super.onDestroy() }
+    override fun onDestroy() { unregisterReceiver(bluetoothSwitch); link?.stop(); link = null; LinkLog.log("service stopped"); super.onDestroy() }
 }

@@ -26,6 +26,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var detail: TextView
     private lateinit var allow: Button
+    private lateinit var pair: Button
     private lateinit var log: TextView
     private val handler = Handler(Looper.getMainLooper())
 
@@ -61,12 +62,13 @@ class MainActivity : AppCompatActivity() {
         status = text(20f, Color.WHITE, true)
         detail = text(14f, GREY)
         allow = pill("Allow access") { ask.launch(missing().toTypedArray()) }
+        pair = pill("Pair iPhone") { togglePairing() }
         log = text(9f, GREY).apply { gravity = Gravity.START; visibility = View.GONE }
         setContentView(ScrollView(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL; setPadding(50, 80, 50, 100)
-                addView(status); addView(detail); addView(allow)
+                addView(status); addView(detail); addView(allow); addView(pair)
                 addView(pill("Music") { startActivity(Intent(this@MainActivity, MusicActivity::class.java)) })
                 addView(pill("Unpair iPhone") { confirmForget() })
                 addView(pill("Details") { log.visibility = if (log.visibility == View.GONE) View.VISIBLE else View.GONE })
@@ -78,6 +80,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun begin() { LinkService.start(this); Health.register(this) }
 
+    private fun togglePairing() {
+        val link = LinkServer.current
+        when {
+            link == null -> { Pairing.error = "Turn on the watch's Bluetooth, then try again."; LinkService.start(this) }
+            Pairing.active -> link.stopPairing()
+            else -> link.startPairing()
+        }
+    }
+
     private fun confirmForget() {
         AlertDialog.Builder(this).setMessage("Unpair the iPhone? You will need to pair again.")
             .setPositiveButton("Unpair") { _, _ -> forget() }.setNegativeButton("Keep", null).show()
@@ -85,12 +96,14 @@ class MainActivity : AppCompatActivity() {
 
     /** Clears the watch's side of the pairing. Android has no public call for this, so it may be refused. */
     private fun forget() {
+        val saved = Phone.address(this)
         val phones = runCatching {
-            getSystemService(BluetoothManager::class.java).adapter.bondedDevices.filter { it.name.orEmpty().contains("iPhone", ignoreCase = true) }
+            getSystemService(BluetoothManager::class.java).adapter.bondedDevices.filter { it.address == saved || it.name.orEmpty().contains("iPhone", ignoreCase = true) }
         }.getOrDefault(emptyList())
         val failed = phones.filterNot { d -> runCatching { BluetoothDevice::class.java.getMethod("removeBond").invoke(d) as Boolean }.getOrDefault(false) }
+        if (failed.isEmpty()) Phone.forget(this)
         AlertDialog.Builder(this).setMessage(when {
-            phones.isEmpty() -> "No device with iPhone in its name is paired. Check the watch's Bluetooth settings."
+            phones.isEmpty() -> "No iPhone is paired. Check the watch's Bluetooth settings."
             failed.isEmpty() -> "Unpaired. Also forget the watch in the iPhone's Bluetooth settings."
             else -> "The watch refused. Unpair it in the watch's Bluetooth settings."
         }).setPositiveButton("OK", null).show()
@@ -99,12 +112,25 @@ class MainActivity : AppCompatActivity() {
     private fun refresh() {
         val blocked = !granted(Manifest.permission.BLUETOOTH_CONNECT) || !granted(Manifest.permission.BLUETOOTH_ADVERTISE)
         allow.visibility = if (missing().isEmpty()) View.GONE else View.VISIBLE
-        status.text = when { blocked -> "Needs access"; NowPlaying.connected -> "iPhone connected"; else -> "Looking for iPhone" }
+        val known = Phone.address(this) != null
+        pair.visibility = if (blocked || NowPlaying.connected) View.GONE else View.VISIBLE
+        pair.text = if (Pairing.active) "Stop pairing" else "Pair iPhone"
+        status.text = when {
+            blocked -> "Needs access"
+            NowPlaying.connected -> "iPhone connected"
+            Pairing.active -> "Ready to pair"
+            known -> "Looking for iPhone"
+            else -> "No iPhone yet"
+        }
         status.setTextColor(if (NowPlaying.connected) 0xFF30D158.toInt() else Color.WHITE)
         detail.text = when {
             blocked -> "Allow Bluetooth so the watch can find the iPhone"
             NowPlaying.connected && !NowPlaying.notifications -> "Notifications are off. On the iPhone: Settings, Bluetooth, (i), Share System Notifications"
-            else -> "Health: ${LastSync.describe(this)}"
+            Pairing.active -> "On the iPhone, open Settings, Bluetooth and tap ${Pairing.name}"
+            Pairing.error != null && !NowPlaying.connected -> Pairing.error
+            NowPlaying.connected -> if (LastSync.load(this) == 0L) "Notifications are on" else "Health: ${LastSync.describe(this)}"
+            known -> "It connects by itself when the iPhone is near"
+            else -> "First turn off Bluetooth on any other phone paired with this watch"
         }
         log.text = LinkLog.tail().takeLast(8).joinToString("\n")
         handler.postDelayed(::refresh, 1000)
