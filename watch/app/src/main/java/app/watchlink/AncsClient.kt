@@ -517,12 +517,16 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         val (flags, category) = meta[uid]?.let { it[0] to it[1] } ?: (0 to 0)
         if (category == 1 && !update && !checked && CallControl.audioLink(ctx)) {
             // With the hands-free link up, the watch's own phone app rings and carries the sound, but it hears about the call
-            // slightly later than we do. Give it a moment, and only ring here when it doesn't have the call.
-            main.postDelayed({
-                if (!isActive(uid)) return@postDelayed
-                if (CallControl.hasCall(ctx)) log("call: the watch's own phone app is showing it")
-                else deliver(uid, a, checked = true)
-            }, 1500)
+            // later than we do: up to 2 seconds for a WhatsApp call. Keep checking, and only ring here when it doesn't get the call.
+            val giveUp = android.os.SystemClock.elapsedRealtime() + 4000
+            main.post(object : Runnable {
+                override fun run() {
+                    if (!isActive(uid)) return
+                    if (CallControl.hasCall(ctx)) log("call: the watch's own phone app is showing it")
+                    else if (android.os.SystemClock.elapsedRealtime() < giveUp) main.postDelayed(this, 250)
+                    else deliver(uid, a, checked = true)
+                }
+            })
             return
         }
         val app = appName(a[0].orEmpty())
