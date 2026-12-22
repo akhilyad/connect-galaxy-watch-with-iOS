@@ -45,7 +45,7 @@ jobs:
           shoot() { # simulator, prefix, screens
             local sim=$1 prefix=$2; shift 2
             for s in "$@"; do
-              xcrun simctl status_bar "$sim" override --time "$(date +%-I:%M)" --batteryState charged --batteryLevel 100
+              xcrun simctl status_bar "$sim" override --batteryState charged --batteryLevel 100
               xcrun simctl launch --terminate-running-process "$sim" app.watchlink.Onyx -demo "${s%:*}" -screen "${s#*:}" >/dev/null
               sleep 5
               xcrun simctl io "$sim" screenshot "$RUNNER_TEMP/shots/$prefix${s#*:}-${s%:*}.png"
