@@ -72,6 +72,11 @@ class MainActivity : AppCompatActivity() {
                 addView(status); addView(detail); addView(allow); addView(pair)
                 addView(pill("Messages") { startActivity(Intent(this@MainActivity, RecentActivity::class.java)) })
                 addView(pill("Music") { startActivity(Intent(this@MainActivity, MusicActivity::class.java)) })
+                fun buzzLabel() = "Buzz for all messages: " + if (Alerts.allMessages(this@MainActivity)) "on" else "off"
+                lateinit var buzz: Button
+                buzz = pill(buzzLabel()) { Alerts.setAllMessages(this@MainActivity, !Alerts.allMessages(this@MainActivity)); buzz.text = buzzLabel() }
+                buzz.textSize = 13f
+                addView(buzz)
                 addView(pill("Unpair iPhone") { confirmForget() })
                 addView(pill("Details") { log.visibility = if (log.visibility == View.GONE) View.VISIBLE else View.GONE })
                 addView(log)

@@ -529,7 +529,7 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         log("ANCS: showing a notification from $app")
         val bundle = a[0].orEmpty()
         if (!update && bundle.isNotEmpty() && !iconFile(bundle).exists()) fetchIcon(bundle) { if (meta.containsKey(uid)) deliver(uid, a, update = true, quiet = quiet) }
-        val channel = if (category == 1) CALL_CHANNEL else if (quiet || flags and 1 != 0) QUIET_CHANNEL else CHANNEL   // flag bit 0 = the iPhone delivered it silently
+        val channel = if (category == 1) CALL_CHANNEL else if (quiet || !Alerts.buzz(flags, category, Alerts.allMessages(ctx))) QUIET_CHANNEL else CHANNEL
         val title = a[1].orEmpty().ifEmpty { app }
         val text = listOf(a[2].orEmpty(), a[3].orEmpty()).filter { it.isNotEmpty() }.joinToString("\n")   // subtitle + message
         val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, RecentActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
