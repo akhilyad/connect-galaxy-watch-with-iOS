@@ -27,9 +27,17 @@ object Recent {
         (0 until a.length()).map { i -> a.getJSONObject(i).let { Item(it.getLong("time"), it.getString("app"), it.getString("title"), it.getString("text")) } }
     }
 
-    private fun file(ctx: Context) = File(ctx.filesDir, "recent.json")
+    private fun file(ctx: Context) = File(ctx.filesDir, "messages.json")
     @Synchronized fun load(ctx: Context): List<Item> = runCatching { decode(file(ctx).readText()) }.getOrDefault(emptyList())
-    @Synchronized fun add(ctx: Context, item: Item) { runCatching { file(ctx).writeText(encode((listOf(item) + load(ctx)).take(MAX))) } }
+    /** [replace] is for one the iPhone sends again after reconnecting, which is probably in the list already. */
+    fun merge(items: List<Item>, item: Item, replace: Boolean): List<Item> =
+        (listOf(item) + items.filterNot { replace && it.app == item.app && it.title == item.title && it.text == item.text })
+            .sortedByDescending { it.time }.take(MAX)
+
+    @Synchronized fun add(ctx: Context, item: Item, replace: Boolean) {
+        File(ctx.filesDir, "recent.json").delete()   // from version 0.1.7, with wrong times
+        runCatching { file(ctx).writeText(encode(merge(load(ctx), item, replace))) }
+    }
     @Synchronized fun clear(ctx: Context) { file(ctx).delete() }
 }
 

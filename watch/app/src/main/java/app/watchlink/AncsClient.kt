@@ -48,6 +48,8 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         private const val QUIET_CHANNEL = "ancs_quiet"
         private const val MEDIA_CHANNEL = "media"
         private const val CALL_CHANNEL = "calls"
+        private const val MAX_SHOWN = 20             // Android refuses more than 50 per app
+        private const val LATEST = "latest date"
 
         // AMS RemoteCommandID values (Apple AMS spec, Appendix Table A-1)
         const val CMD_PLAY = 0; const val CMD_PAUSE = 1; const val CMD_TOGGLE = 2; const val CMD_NEXT = 3; const val CMD_PREVIOUS = 4
@@ -75,7 +77,7 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
     private var busy = false
 
     /** Pending ANCS Control Point requests: (isAppRequest, uid, bundle id). One response outstanding at a time. */
-    private class Request(val app: Boolean, val uid: Long, val bundle: String)
+    private class Request(val app: Boolean, val uid: Long, val bundle: String, val old: Boolean = false)
     private val queue = ArrayDeque<Request>()
     private val watchdog = android.os.Handler(android.os.Looper.getMainLooper())
     private val retried = HashSet<Long>()
@@ -84,6 +86,9 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
     private var misses = 0
 
     private val meta = java.util.concurrent.ConcurrentHashMap<Long, IntArray>()   // uid -> [eventFlags, categoryId]
+    private val catchUp = CatchUp()
+    private var lastSeen: String? = null            // date of the newest notification before this connection
+    private var missedAlerted = false
     private var inFlight: Request? = null
     private var ready = false
     private val prefs = ctx.getSharedPreferences("ancs-apps", Context.MODE_PRIVATE)
@@ -104,8 +109,16 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         })
         nm.createNotificationChannel(NotificationChannel(QUIET_CHANNEL, "iPhone notifications (silent ones)", NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(MEDIA_CHANNEL, "Now playing", NotificationManager.IMPORTANCE_LOW))
+        if (!prefs.getBoolean("flood cleared", false)) {
+            // Version 0.1.7 could fill the watch with old notifications. This only clears them here, not on the iPhone.
+            shown().forEach { nm.cancel(it.id) }
+            prefs.edit().putBoolean("flood cleared", true).apply()
+        }
         nm.createNotificationChannel(NotificationChannel(CALL_CHANNEL, "Incoming calls", NotificationManager.IMPORTANCE_HIGH))
     }
+
+    /** The iPhone's notifications on the watch now, oldest first, without calls and music. */
+    private fun shown() = nm.activeNotifications.filter { it.notification.channelId == CHANNEL || it.notification.channelId == QUIET_CHANNEL }.sortedBy { it.postTime }
 
     // ---------------------------------------------------------------- connection
 
@@ -169,7 +182,7 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
     @Synchronized fun close() {
         runCatching { gatt?.close() }
         linkUp = false; refreshed = false; NowPlaying.notifications = false
-        main.removeCallbacks(lookAgain)
+        main.removeCallbacks(lookAgain); main.removeCallbacks(readOld)
         gatt = null; control = null; remote = null; entityAttribute = null; inFlight = null; ready = false; busy = false
         readQueue.clear()
         NowPlaying.connected = false; NowPlaying.playing = false
@@ -247,6 +260,7 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
                 control = ancs.getCharacteristic(CONTROL_POINT)
                 // The spec says to subscribe to Data Source first, then Notification Source.
                 ancs.getCharacteristic(DATA_SOURCE)?.let { subscribeTo(it) }
+                submit { lastSeen = prefs.getString(LATEST, null); missedAlerted = false; catchUp.start(android.os.SystemClock.elapsedRealtime()); false }
                 ancs.getCharacteristic(NOTIFICATION_SOURCE)?.let { subscribeTo(it) }
             }
             g.getService(AMS)?.let { ams ->
@@ -327,7 +341,14 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         when (event) {
             0, 1 -> {
                 meta[uid] = intArrayOf(flags, category)
-                if (flags and 4 == 0) { queue.addLast(Request(false, uid, "")); pump(g) }   // skip notifications from before we connected
+                // A ringing call is never old news, unless the iPhone says so.
+                val old = catchUp.isOld(android.os.SystemClock.elapsedRealtime(), flags and 4 != 0) && !(category == 1 && flags and 4 == 0)
+                if (old) { catchUp.add(uid); main.removeCallbacks(readOld); main.postDelayed(readOld, CatchUp.GAP_MS) }
+                else {
+                    // New ones go ahead of old ones that are still waiting.
+                    synchronized(queue) { val i = queue.indexOfFirst { it.old }; queue.add(if (i < 0) queue.size else i, Request(false, uid, "")) }
+                    pump(g)
+                }
             }
             2 -> { nm.cancel(uid.toInt()); meta.remove(uid); if (CallActivity.uid == uid) CallActivity.current?.finish() }
         }
@@ -336,20 +357,30 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
     /** False once the iPhone has removed the notification, which for a call means it was answered, declined or missed. */
     fun isActive(uid: Long) = meta.containsKey(uid)
 
+    /** Once the first burst is over, reads the newest of it: for the Messages screen, and to alert for what was missed. */
+    private val readOld = Runnable {
+        val ids = catchUp.take()
+        log("ANCS: reading ${ids.size} notifications from before this connection")
+        synchronized(queue) { ids.forEach { queue.addLast(Request(false, it, "", old = true)) } }
+        gatt?.let { pump(it) }
+    }
+
     private fun pump(g: BluetoothGatt) {
-        if (!ready || inFlight != null) return
+        if (!ready) return
         // Skip notifications the iPhone removed while they waited, such as an ended call.
-        while (queue.firstOrNull()?.let { !it.app && !meta.containsKey(it.uid) } == true) queue.removeFirst()
-        val req = queue.removeFirstOrNull() ?: return
         val c = control ?: return
-        inFlight = req; rx.reset()
+        val req = synchronized(queue) {
+            if (inFlight != null) return
+            while (queue.firstOrNull()?.let { !it.app && !meta.containsKey(it.uid) } == true) queue.removeFirst()
+            (queue.removeFirstOrNull() ?: return).also { inFlight = it; rx.reset() }
+        }
         // If the iPhone's reply never completes, give up on this request so later notifications are not stuck behind it.
         watchdog.removeCallbacks(requestTimeout)
         requestTimeout = Runnable {
             if (inFlight === req) {
                 log("ANCS: no reply for ${if (req.app) "app " + req.bundle else "notification " + req.uid}, moving on")
                 inFlight = null
-                if (!req.app && retried.add(req.uid)) queue.addFirst(Request(false, req.uid, ""))   // one retry
+                if (!req.app && retried.add(req.uid)) synchronized(queue) { queue.addFirst(req) }   // one retry
                 if (++misses >= 2) {
                     // The session with the iPhone has gone stale (it can after several reconnects): open a fresh one.
                     log("ANCS: the session looks stale, reconnecting")
@@ -397,8 +428,16 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         inFlight = null
         watchdog.removeCallbacks(requestTimeout)
         misses = 0
-        remember(uid, attrs)
-        deliver(uid, attrs)
+        val date = attrs[5].orEmpty()
+        remember(uid, attrs, req.old)
+        if (!req.old) { deliver(uid, attrs); if (date.isNotEmpty()) prefs.edit().putString(LATEST, date).apply() }
+        else {
+            if (CatchUp.missed(date, lastSeen) && meta[uid]?.get(1) != 1) {
+                // Arrived while the watch was away. One buzz is enough for all of them.
+                deliver(uid, attrs, quiet = missedAlerted); missedAlerted = true
+            }
+            if (date > prefs.getString(LATEST, "").orEmpty()) prefs.edit().putString(LATEST, date).apply()
+        }
         pump(g)
     }
 
@@ -464,15 +503,17 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
     }
 
     /** Keeps messages for the Messages screen. Incoming calls go to the call history instead. */
-    private fun remember(uid: Long, a: Map<Int, String>) {
+    private fun remember(uid: Long, a: Map<Int, String>, old: Boolean) {
         val title = a[1].orEmpty()
-        if (meta[uid]?.get(1) == 1) { CallHistory.callerName = title; return }
+        if (meta[uid]?.get(1) == 1) { if (!old) CallHistory.callerName = title; return }
         val app = appName(a[0].orEmpty())
-        Recent.add(ctx, Recent.Item(System.currentTimeMillis(), app, title.ifEmpty { app },
-            listOf(a[2].orEmpty(), a[3].orEmpty()).filter { it.isNotEmpty() }.joinToString("\n")))
+        val now = System.currentTimeMillis()
+        val time = if (!old) now else runCatching { java.text.SimpleDateFormat("yyyyMMdd'T'HHmmss", java.util.Locale.US).parse(a[5].orEmpty())!!.time }.getOrDefault(now)
+        Recent.add(ctx, Recent.Item(minOf(time, now), app, title.ifEmpty { app },
+            listOf(a[2].orEmpty(), a[3].orEmpty()).filter { it.isNotEmpty() }.joinToString("\n")), replace = old)
     }
 
-    private fun deliver(uid: Long, a: Map<Int, String>, update: Boolean = false, checked: Boolean = false) {
+    private fun deliver(uid: Long, a: Map<Int, String>, update: Boolean = false, checked: Boolean = false, quiet: Boolean = false) {
         val (flags, category) = meta[uid]?.let { it[0] to it[1] } ?: (0 to 0)
         if (category == 1 && !update && !checked && CallControl.audioLink(ctx)) {
             // With the hands-free link up, the watch's own phone app rings and carries the sound, but it hears about the call
@@ -487,8 +528,8 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         val app = appName(a[0].orEmpty())
         log("ANCS: showing a notification from $app")
         val bundle = a[0].orEmpty()
-        if (!update && bundle.isNotEmpty() && !iconFile(bundle).exists()) fetchIcon(bundle) { if (meta.containsKey(uid)) deliver(uid, a, update = true) }
-        val channel = if (category == 1) CALL_CHANNEL else if (flags and 1 != 0) QUIET_CHANNEL else CHANNEL   // flag bit 0 = the iPhone delivered it silently
+        if (!update && bundle.isNotEmpty() && !iconFile(bundle).exists()) fetchIcon(bundle) { if (meta.containsKey(uid)) deliver(uid, a, update = true, quiet = quiet) }
+        val channel = if (category == 1) CALL_CHANNEL else if (quiet || flags and 1 != 0) QUIET_CHANNEL else CHANNEL   // flag bit 0 = the iPhone delivered it silently
         val title = a[1].orEmpty().ifEmpty { app }
         val text = listOf(a[2].orEmpty(), a[3].orEmpty()).filter { it.isNotEmpty() }.joinToString("\n")   // subtitle + message
         val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, RecentActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -531,6 +572,8 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
             log("call: watch phone system has the call = ${CallControl.hasCall(ctx)}")
             log("ANCS: incoming call (answer=${flags and 8 != 0}, decline=${flags and 16 != 0})")
         }
+        // Make room by taking the oldest off the watch. They stay on the iPhone and in the Messages screen.
+        if (!update) shown().dropLast(MAX_SHOWN - 1).forEach { nm.cancel(it.id) }
         nm.notify(uid.toInt(), b.build())
     }
 
