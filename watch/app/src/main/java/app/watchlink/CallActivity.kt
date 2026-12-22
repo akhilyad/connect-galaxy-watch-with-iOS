@@ -26,6 +26,21 @@ class CallActivity : AppCompatActivity() {
     }
 
     private var ringtone: Ringtone? = null
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** The call can end while this screen is still opening, so keep checking instead of relying on being told once. */
+    private val closeWhenOver = object : Runnable {
+        override fun run() {
+            if (AncsClient.current?.isActive(uid) != true) { LinkLog.log("call: over, closing the call screen"); finish() }
+            else handler.postDelayed(this, 500)
+        }
+    }
+
+    /** A second call arriving while this screen is open. */
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (intent.getLongExtra("uid", -1) != uid) { setIntent(intent); recreate() }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,6 +48,8 @@ class CallActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         current = this
         uid = intent.getLongExtra("uid", -1)
+        if (AncsClient.current?.isActive(uid) != true) { LinkLog.log("call: already over, not showing it"); finish(); return }
+        handler.postDelayed(closeWhenOver, 500)
         val canAnswer = intent.getBooleanExtra("pos", false) || CallControl.hasCall(this)
         val canDecline = intent.getBooleanExtra("neg", false) || CallControl.hasCall(this)
 
@@ -85,6 +102,7 @@ class CallActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         runCatching { ringtone?.stop() }
         getSystemService(Vibrator::class.java)?.cancel()
         if (current === this) current = null

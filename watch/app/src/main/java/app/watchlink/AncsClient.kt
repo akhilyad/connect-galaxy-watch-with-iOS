@@ -83,7 +83,7 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
     private var lastDevice: BluetoothDevice? = null
     private var misses = 0
 
-    private val meta = HashMap<Long, IntArray>()   // uid -> [eventFlags, categoryId]
+    private val meta = java.util.concurrent.ConcurrentHashMap<Long, IntArray>()   // uid -> [eventFlags, categoryId]
     private var inFlight: Request? = null
     private var ready = false
     private val prefs = ctx.getSharedPreferences("ancs-apps", Context.MODE_PRIVATE)
@@ -175,6 +175,9 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         NowPlaying.connected = false; NowPlaying.playing = false
         ops.clear(); queue.clear()
         session?.isActive = false
+        // Without the link the end of a call can't be heard about, so don't leave one ringing. The ids are only valid per connection.
+        meta.forEach { (uid, m) -> if (m[1] == 1) nm.cancel(uid.toInt()) }
+        meta.clear()
         nm.cancel(7001)
     }
 
@@ -329,6 +332,9 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
             2 -> { nm.cancel(uid.toInt()); meta.remove(uid); if (CallActivity.uid == uid) CallActivity.current?.finish() }
         }
     }
+
+    /** False once the iPhone has removed the notification, which for a call means it was answered, declined or missed. */
+    fun isActive(uid: Long) = meta.containsKey(uid)
 
     private fun pump(g: BluetoothGatt) {
         if (!ready || inFlight != null) return
@@ -500,7 +506,8 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
                 .putExtra("detail", a[3].orEmpty().takeIf { it != a[1] }.orEmpty())
                 .putExtra("pos", flags and 8 != 0).putExtra("neg", flags and 16 != 0)
                 .putExtra("posLabel", a[6].orEmpty().ifEmpty { "Answer" }).putExtra("negLabel", a[7].orEmpty().ifEmpty { "Decline" })
-            b.setFullScreenIntent(PendingIntent.getActivity(ctx, uid.toInt(), i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE), true)
+            // Only the first time: the later icon update must not open the call screen again.
+            if (!update) b.setFullScreenIntent(PendingIntent.getActivity(ctx, uid.toInt(), i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE), true)
             log("call: watch phone system has the call = ${CallControl.hasCall(ctx)}")
             log("ANCS: incoming call (answer=${flags and 8 != 0}, decline=${flags and 16 != 0})")
         }
