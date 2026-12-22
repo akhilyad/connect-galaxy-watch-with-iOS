@@ -52,3 +52,24 @@ jobs:
           name: iphone-app
           path: ${{ runner.temp }}/pkg/WatchLink.ipa
           if-no-files-found: error
+  # Keeps one "test-build" release with the newest files, because workflow artifacts expire.
+  publish:
+    needs: [watch, iphone]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/download-artifact@v4
+      - run: |
+          set -euo pipefail
+          mv watch-app/app-debug.apk WatchLink-watch.apk
+          mv iphone-app/WatchLink.ipa WatchLink-iphone.ipa
+          NOTES="Build ${{ github.run_number }} from $SHA"
+          if gh release view test-build >/dev/null 2>&1; then gh release edit test-build --notes "$NOTES"
+          else gh release create test-build --prerelease --title "Test build" --notes "$NOTES" --target "$SHA"; fi
+          gh release upload test-build WatchLink-watch.apk WatchLink-iphone.ipa --clobber
