@@ -46,6 +46,9 @@ final class AppModel {
     }
 
     func scene(active: Bool) {
+        #if DEBUG
+        if Demo.isOn { return }
+        #endif
         watch.watchClosely(active)
         guard active else { return }
         health.refresh(); reload(); watch.syncIfDue()

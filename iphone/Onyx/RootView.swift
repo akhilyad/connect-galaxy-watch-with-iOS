@@ -58,6 +58,10 @@ struct LinkView: View {
                 }
             }
         }
+        // A new problem opens by itself, so its fix is on screen without looking for it.
+        .onChange(of: model.channels.first { $0.level == .bad || $0.level == .warn }?.kind, initial: true) { _, now in
+            if model.watch.state == .connected { selected = now }
+        }
         .animation(Theme.spring, value: selected)
         .animation(Theme.spring, value: model.channels)
         .sensoryFeedback(.selection, trigger: selected)
@@ -112,7 +116,7 @@ struct ChannelCard: View {
                         Image(systemName: channel.kind.icon).font(.title3).foregroundStyle(Theme.color(channel.level)).frame(width: 28)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(channel.kind.title).font(.headline)
-                            if let d = channel.lastSeen { Text("Last one \(d.ago)").font(.subheadline).foregroundStyle(Theme.quiet) }
+                            if let d = channel.lastSeen { Text("\(channel.kind == .health ? "Last reading" : "Last one") \(d.ago)").font(.subheadline).foregroundStyle(Theme.quiet) }
                         }
                         Spacer(minLength: 8)
                         Text(channel.summary).font(.subheadline.weight(.medium)).foregroundStyle(Theme.color(channel.level)).multilineTextAlignment(.trailing)
