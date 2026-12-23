@@ -52,6 +52,8 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         private const val MAX_SHOWN = 20             // Android refuses more than 50 per app
         private const val PROBE_APP = "com.apple.MobileSMS"
         private const val LATEST = "latest date"
+        private const val SUBSCRIBE_CHECK_MS = 20_000L
+        private const val RESTART_PAUSE_MS = 10_000L
 
         // AMS RemoteCommandID values (Apple AMS spec, Appendix Table A-1)
         const val CMD_PLAY = 0; const val CMD_PAUSE = 1; const val CMD_TOGGLE = 2; const val CMD_NEXT = 3; const val CMD_PREVIOUS = 4
@@ -133,6 +135,8 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
     private var refreshed = false                   // the iPhone's services were already looked up afresh on this link
     private var attempt = 0
     private var stopped = false
+    private var restartedAt = 0L
+    private var checkMs = SUBSCRIBE_CHECK_MS        // grows while subscribing keeps failing, so a hopeless link is not restarted all day
 
     /** Called when a paired device has connected to the watch, so a direct connection is quick. */
     @Synchronized fun connect(device: BluetoothDevice) {
@@ -184,7 +188,7 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
     @Synchronized fun close() {
         runCatching { gatt?.close() }
         linkUp = false; refreshed = false; NowPlaying.notifications = false
-        main.removeCallbacks(lookAgain); main.removeCallbacks(readOld)
+        main.removeCallbacks(lookAgain); main.removeCallbacks(readOld); main.removeCallbacks(checkSubscribed)
         gatt = null; control = null; remote = null; entityAttribute = null; inFlight = null; ready = false; busy = false
         readQueue.clear()
         NowPlaying.connected = false; NowPlaying.playing = false
@@ -198,9 +202,28 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
 
     /** Starts the notification session over, for the iPhone app's repair button. */
     fun restart() {
+        // A second tap while the first is still setting up would break it.
+        val now = android.os.SystemClock.elapsedRealtime()
+        synchronized(this) {
+            if (restartedAt != 0L && now - restartedAt < RESTART_PAUSE_MS) return log("ANCS: already starting over")
+            restartedAt = now
+        }
         log("ANCS: starting over on request")
+        reopen()
+    }
+
+    private fun reopen() {
         val d = synchronized(this) { lastDevice.also { close() } }
         if (d != null) watchdog.postDelayed({ connect(d) }, 1500) else reconnect()
+    }
+
+    /** Android can get stuck and refuse every request on a link that looks fine. Only a new connection helps then. */
+    private val checkSubscribed = Runnable {
+        if (linkUp && !NowPlaying.notifications && control != null) {
+            log("ANCS: still not subscribed, starting over")
+            checkMs = minOf(checkMs * 2, 600_000L)
+            reopen()
+        }
     }
 
     /**
@@ -272,12 +295,13 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
             if (g.device.bondState == BluetoothDevice.BOND_BONDED) Phone.save(ctx, g.device.address)
             attempt = 0
             val ancs = g.getService(ANCS)
-            NowPlaying.notifications = ancs != null
-            main.removeCallbacks(lookAgain)
+            NowPlaying.notifications = false        // until the iPhone has confirmed the subscription
+            main.removeCallbacks(lookAgain); main.removeCallbacks(checkSubscribed)
             if (ancs == null) main.postDelayed(lookAgain, 60_000)
             if (ancs == null) log("ANCS: service NOT available. Open iPhone Settings > Bluetooth, tap (i) next to this watch, and turn on Share System Notifications.")
             else {
                 control = ancs.getCharacteristic(CONTROL_POINT)
+                main.postDelayed(checkSubscribed, checkMs)
                 // The spec says to subscribe to Data Source first, then Notification Source.
                 ancs.getCharacteristic(DATA_SOURCE)?.let { subscribeTo(it) }
                 submit { lastSeen = prefs.getString(LATEST, null); missedAlerted = false; catchUp.start(android.os.SystemClock.elapsedRealtime()); false }
@@ -290,20 +314,27 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
                     subscribeTo(eu)
                     registerMedia(eu)
                     // The iPhone may ignore early registrations; repeat once the link has settled.
-                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ log("AMS: registering again"); registerMedia(eu) }, 4000)
+                    // By then this connection may have been replaced, and its characteristics must not be used on the new one.
+                    main.postDelayed({ if (g === gatt) { log("AMS: registering again"); registerMedia(eu) } }, 4000)
                 }
                 entityAttribute = ams.getCharacteristic(ENTITY_ATTRIBUTE)
                 // The iPhone does not push track changes to us, so ask for them directly once the link has settled and after each playback change.
-                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ refreshTrack() }, 3000)
+                main.postDelayed({ if (g === gatt) refreshTrack() }, 3000)
             } ?: log("AMS: media service not found")
-            submit { ready = true; NowPlaying.connected = true; runCatching { MusicTileService.refresh(ctx) }; log("ANCS: subscribed. Waiting for iPhone notifications and media."); pump(g); false }
+            submit { ready = true; NowPlaying.connected = true; runCatching { MusicTileService.refresh(ctx) }; log(if (NowPlaying.notifications) "ANCS: subscribed. Waiting for iPhone notifications and media." else "ANCS: set up, but not subscribed to notifications"); pump(g); false }
         }
 
         /** iOS publishes ANCS only once Share System Notifications is on, so look again when it says its services changed. */
-        override fun onServiceChanged(g: BluetoothGatt) { log("ANCS: the iPhone's services changed"); if (!NowPlaying.notifications) g.discoverServices() }
+        override fun onServiceChanged(g: BluetoothGatt) { log("ANCS: the iPhone's services changed"); if (control == null) g.discoverServices() }
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
             log("ANCS: subscribe ${d.characteristic.uuid.toString().take(8)} status=$status")
+            if (g !== gatt) return
+            if (status == BluetoothGatt.GATT_SUCCESS && d.characteristic.uuid == NOTIFICATION_SOURCE) {
+                NowPlaying.notifications = true
+                checkMs = SUBSCRIBE_CHECK_MS
+                main.removeCallbacks(checkSubscribed)
+            }
             if (status != BluetoothGatt.GATT_SUCCESS && d.characteristic.uuid == NOTIFICATION_SOURCE) {
                 // Usually an outdated list of services, for example after the iPhone restarted.
                 NowPlaying.notifications = false
@@ -362,6 +393,7 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
             0, 1 -> {
                 if (category == CATEGORY_CALL_IN_PROGRESS) return   // the watch's phone app already shows it
                 meta[uid] = intArrayOf(flags, category)
+                catchUp.arrived(android.os.SystemClock.elapsedRealtime())
                 // A ringing call is never old news, unless the iPhone says so.
                 val old = catchUp.isOld(android.os.SystemClock.elapsedRealtime(), flags and 4 != 0) && !(category == 1 && flags and 4 == 0)
                 if (old) { catchUp.add(uid); main.removeCallbacks(readOld); main.postDelayed(readOld, CatchUp.GAP_MS) }
@@ -408,9 +440,7 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
                     log("ANCS: the session looks stale, reconnecting")
                     Events.record(ctx, "alerts", "stale")
                     misses = 0
-                    val d = lastDevice
-                    close(); queue.clear()
-                    if (d != null) watchdog.postDelayed({ connect(d) }, 1500)
+                    reopen()
                 } else gatt?.let { pump(it) }
             }
         }
@@ -452,14 +482,18 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         watchdog.removeCallbacks(requestTimeout)
         misses = 0
         val date = attrs[5].orEmpty()
-        remember(uid, attrs, req.old)
-        if (!req.old) { deliver(uid, attrs); if (date.isNotEmpty()) prefs.edit().putString(LATEST, date).apply() }
+        val newest = prefs.getString(LATEST, "").orEmpty()
+        // The iPhone can also send its whole list again in the middle of a connection, unmarked. Its dates give those away.
+        val again = !req.old && meta[uid]?.get(1) != 1 && catchUp.isRepeat(android.os.SystemClock.elapsedRealtime(), date, newest)
+        remember(uid, attrs, req.old || again)
+        if (again) log("ANCS: $uid was already shown, not repeating it")
+        else if (!req.old) { deliver(uid, attrs); if (date > newest) prefs.edit().putString(LATEST, date).apply() }
         else {
             if (CatchUp.missed(date, lastSeen) && meta[uid]?.get(1) != 1) {
                 // Arrived while the watch was away. One buzz is enough for all of them.
                 deliver(uid, attrs, quiet = missedAlerted); missedAlerted = true
             }
-            if (date > prefs.getString(LATEST, "").orEmpty()) prefs.edit().putString(LATEST, date).apply()
+            if (date > newest) prefs.edit().putString(LATEST, date).apply()
         }
         pump(g)
     }
