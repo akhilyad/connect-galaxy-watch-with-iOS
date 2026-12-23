@@ -5,6 +5,7 @@ struct WatchFace: View {
     var status: WatchStatus?
     var state = WatchConnection.State.connected
     var size: CGFloat = 158
+    var light = Theme.good
     @Environment(\.accessibilityReduceMotion) private var still
 
     private var on: Bool { state == .connected }
@@ -12,22 +13,27 @@ struct WatchFace: View {
 
     var body: some View {
         ZStack {
-            Circle().stroke(Color.white.opacity(0.16), lineWidth: 6).padding(3)
+            // Dark glass in a metal rim, so the watch is the deepest thing on a lit page.
+            Circle().fill(LinearGradient(colors: [Color(red: 0.055, green: 0.071, blue: 0.086), Color(red: 0.012, green: 0.016, blue: 0.024)], startPoint: .top, endPoint: .bottom))
+                .shadow(color: .black.opacity(0.45), radius: 18, y: 12)
+            Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.12), .white.opacity(0.28)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.5)
+            Circle().stroke(Color.white.opacity(0.14), lineWidth: 6).padding(9)
             if on {
                 Circle().trim(from: 0, to: status.map { Double($0.battery) / 100 } ?? 1)
                     .stroke(low ? Theme.bad : .white, style: StrokeStyle(lineWidth: 6, lineCap: .round))
-                    .rotationEffect(.degrees(-90)).padding(3)
+                    .rotationEffect(.degrees(-90)).padding(9)
                 face
             } else if state == .searching || state == .connecting {
                 TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { time in
                     Circle().trim(from: 0, to: 0.18)
                         .stroke(.white, style: StrokeStyle(lineWidth: 6, lineCap: .round))
-                        .rotationEffect(.degrees(still ? -90 : time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6 * 360)).padding(3)
+                        .rotationEffect(.degrees(still ? -90 : time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6 * 360)).padding(9)
                 }
             }
         }
         .frame(width: size, height: size)
         .background(alignment: .top) { strap }
+        .background { Circle().fill(RadialGradient(colors: [light.opacity(0.34), light.opacity(0.10), .clear], center: .center, startRadius: size * 0.42, endRadius: size * 1.25)).frame(width: size * 2.5, height: size * 2.5).animation(Theme.spring, value: light) }
         .anchorPreference(key: BoardAnchors.self, value: .bounds) { BoardAnchors.Value(watch: $0) }
         .accessibilityElement()
         .accessibilityLabel("Watch")
@@ -38,7 +44,7 @@ struct WatchFace: View {
         VStack(spacing: 0) {
             TimelineView(.everyMinute) { time in
                 Text(time.date.addingTimeInterval(clockOffset), format: .dateTime.hour(.conversationalDefaultDigits(amPM: .omitted)).minute())
-                    .font(.system(size: size * 0.29, weight: .semibold).width(.condensed).monospacedDigit())
+                    .font(.system(size: size * 0.27, weight: .semibold).width(.condensed).monospacedDigit())
             }
             if let s = status {
                 HStack(spacing: 3) {
@@ -69,11 +75,12 @@ enum Strap { static let gap: CGFloat = 14 }
 
 /// Where the watch and the channel icons ended up, so the lines can be drawn between them.
 struct BoardAnchors: PreferenceKey {
-    struct Value { var watch: Anchor<CGRect>?; var nodes: [Channel.Kind: Anchor<CGRect>] = [:] }
+    struct Value { var watch: Anchor<CGRect>?; var panel: Anchor<CGRect>?; var nodes: [Channel.Kind: Anchor<CGRect>] = [:] }
     static var defaultValue: Value { Value() }
     static func reduce(value: inout Value, nextValue: () -> Value) {
         let n = nextValue()
         value.watch = value.watch ?? n.watch
+        value.panel = value.panel ?? n.panel
         value.nodes.merge(n.nodes) { a, _ in a }
     }
 }
@@ -146,7 +153,7 @@ struct Strand<P: Shape & Equatable>: View {
         ZStack {
             switch channel.level {
             case .good:
-                line(0, 1).stroke(color.opacity(0.5), lineWidth: 2)
+                line(0, 1).stroke(color.opacity(0.6), lineWidth: 2)
                 if !still && drawn {
                     TimelineView(.animation(minimumInterval: 1 / 30)) { time in pulse(time.date.timeIntervalSinceReferenceDate) }
                 }
@@ -173,16 +180,21 @@ struct Strand<P: Shape & Equatable>: View {
 }
 
 extension View {
+    /// The card the lines run into. It is drawn together with them, so it stays underneath.
+    func strandPanel() -> some View { transformAnchorPreference(key: BoardAnchors.self, value: .bounds) { $0.panel = $1 } }
+
     /// Draws the channels' lines behind a view that holds a WatchFace and ChannelNodes.
     func strands(_ channels: [Channel], fan: Bool = false) -> some View {
         backgroundPreferenceValue(BoardAnchors.self) { a in
             GeometryReader { g in
+                let panel = a.panel.map { g[$0] }
+                if let panel { Surface().frame(width: panel.width, height: panel.height).offset(x: panel.minX, y: panel.minY).animation(Theme.spring, value: panel) }
                 if let w = a.watch {
                     let watch = g[w]
                     ForEach(Array(channels.enumerated()), id: \.element.id) { i, c in
                         if let n = a.nodes[c.kind] {
                             if fan { Strand(path: fanPath(watch, g[n], i, channels.count), channel: c, index: i) }
-                            else { Strand(path: railPath(watch, g[n], i, channels.count), channel: c, index: i) }
+                            else { Strand(path: railPath(watch, g[n], i, channels.count, left: panel.map { $0.minX + 14 } ?? 1), channel: c, index: i) }
                         }
                     }
                 }
@@ -201,9 +213,9 @@ extension View {
     }
 
     /// The lowest row takes the leftmost strap line, the highest lane and the outermost rail. That order keeps them apart.
-    private func railPath(_ watch: CGRect, _ node: CGRect, _ i: Int, _ count: Int) -> RailPath {
+    private func railPath(_ watch: CGRect, _ node: CGRect, _ i: Int, _ count: Int, left: CGFloat) -> RailPath {
         let place = count - 1 - i, p = CGFloat(place)
         return RailPath(start: leave(watch, place, count), end: CGPoint(x: node.minX, y: node.midY),
-                        lane: watch.maxY + 16 + p * 9, rail: 1 + p * 6, turn: 12 + p * 9, drop: 10 + CGFloat(i) * 6)
+                        lane: watch.maxY + 16 + p * 9, rail: left + p * 6, turn: 12 + p * 9, drop: 10 + CGFloat(i) * 6)
     }
 }

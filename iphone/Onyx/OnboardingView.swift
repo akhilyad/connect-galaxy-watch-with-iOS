@@ -75,7 +75,7 @@ struct OnboardingView: View {
         }
     }
 
-    private func title(_ s: String) -> some View { Text(s).display(42).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader) }
+    private func title(_ s: String) -> some View { Text(s).heading(34).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader) }
 
     /// The bright button is always the step itself. Skipping it is the quiet one.
     @ViewBuilder private var buttons: some View {
@@ -107,10 +107,14 @@ struct PairingSteps: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 20) {
+            Card { VStack(alignment: .leading, spacing: 18) {
             row(1, "On the watch, open WatchLink and tap Pair iPhone", "Turn off Bluetooth on any other phone this watch was used with. If it says iPhone connected, go to step 3.")
+            Divide().padding(.leading, 44)
             row(2, "On this iPhone, open Settings > Bluetooth and tap the watch", "Tap Pair, then allow notifications when asked.")
+            Divide().padding(.leading, 44)
             row(3, "Let Onyx find it", "Keep the watch next to this iPhone.")
+            } }
             Group {
                 switch model.watch.state {
                 case .connected: Label("Watch found", systemImage: "checkmark.circle.fill").font(.headline).foregroundStyle(Theme.good)
@@ -121,13 +125,13 @@ struct PairingSteps: View {
                 }
                 if let p = model.watch.problem { Notice(text: p) }
             }
-            .padding(.leading, 44)
+            .padding(.horizontal, 4)
         }
     }
 
     private func row(_ n: Int, _ title: String, _ text: String?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
-            Text("\(n)").display(40).foregroundStyle(Theme.quiet).frame(minWidth: 28, alignment: .leading)
+            Text("\(n)").display(36).foregroundStyle(Theme.good).frame(minWidth: 28, alignment: .leading)
             VStack(alignment: .leading, spacing: 6) {
                 Text(title).font(.headline).fixedSize(horizontal: false, vertical: true)
                 if let text { Text(text).note() }

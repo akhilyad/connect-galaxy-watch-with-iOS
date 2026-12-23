@@ -5,17 +5,17 @@ struct AlertsView: View {
 
     var body: some View {
         @Bindable var model = model
-        Screen(title: "Alerts") {
+        Screen(title: "Alerts", light: .white.opacity(0.4)) {
             if model.watch.version == 1 { Notice(text: "Install the newest WatchLink on the watch to use these settings.") }
-            VStack(alignment: .leading, spacing: 16) {
+            Card(light: .white.opacity(0.4)) { VStack(alignment: .leading, spacing: 18) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("\(model.alertsToday.count)").display(64).contentTransition(.numericText())
+                    Text("\(model.alertsToday.count)").display(72).contentTransition(.numericText())
                     Text("today").font(.title3).foregroundStyle(Theme.quiet)
                 }
                 .accessibilityElement(children: .combine)
                 DayStrip(alerts: model.alertsToday, rules: model.rules)
             }
-            .padding(.bottom, 10)
+            }
             Card {
                 VStack(alignment: .leading, spacing: 14) {
                     Toggle(isOn: $model.rules.quietOn.animation(Theme.spring)) { Text("Quiet hours").font(.headline) }
@@ -34,6 +34,7 @@ struct AlertsView: View {
                     Text("Apps on the watch").font(.headline)
                     if model.watch.apps.isEmpty { Text("Each app shows up here after its first alert.").note() }
                     ForEach(model.watch.apps) { app in
+                        if app.id != model.watch.apps.first?.id { Divide() }
                         Toggle(app.name, isOn: Binding(
                             get: { !model.rules.muted.contains(app.id) },
                             set: { on in if on { model.rules.muted.remove(app.id) } else { model.rules.muted.insert(app.id) } }))
@@ -42,11 +43,12 @@ struct AlertsView: View {
                 }
             }
             if !model.history.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Latest").font(.headline).padding(.bottom, 6)
+                Card { VStack(alignment: .leading, spacing: 0) {
+                    Text("Latest").font(.headline).padding(.bottom, 8)
                     ForEach(model.history.prefix(12)) { r in
+                        if r.id != model.history.first?.id { Divide().padding(.leading, 46) }
                         HStack(spacing: 14) {
-                            Image(systemName: r.kindIcon).foregroundStyle(Theme.quiet).frame(width: 24)
+                            Plate(icon: r.kindIcon, color: r.outcome == "blocked" ? Theme.bad : .white)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(r.kindTitle)
                                 Text(r.outcomeTitle).font(.subheadline).foregroundStyle(r.outcome == "blocked" ? Theme.bad : Theme.quiet)
@@ -54,11 +56,11 @@ struct AlertsView: View {
                             Spacer()
                             Text(r.at.formatted(date: Calendar.current.isDateInToday(r.at) ? .omitted : .abbreviated, time: .shortened)).font(.subheadline).monospacedDigit().foregroundStyle(Theme.quiet)
                         }
-                        .padding(.vertical, 9)
+                        .padding(.vertical, 11)
                         .accessibilityElement(children: .combine)
                     }
                 }
-                .padding(.horizontal, 4).padding(.top, 14)
+                }
             }
         }
         .tint(Theme.good)
