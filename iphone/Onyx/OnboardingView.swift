@@ -29,7 +29,8 @@ struct OnboardingView: View {
             buttons.padding(.bottom, 14)
         }
         .padding(.horizontal, 24)
-        .frame(maxWidth: 560)
+        .frame(maxWidth: 560).frame(maxWidth: .infinity)
+        .background { Backdrop(light: Theme.good, center: step == .hello ? UnitPoint(x: 0.5, y: 0.31) : .topTrailing) }
         .animation(Theme.spring, value: step)
         .animation(Theme.spring, value: model.watch.state)
         .sensoryFeedback(.success, trigger: model.watch.state) { _, now in now == .connected }

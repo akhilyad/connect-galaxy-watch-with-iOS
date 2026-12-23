@@ -32,23 +32,27 @@ private struct Display: ViewModifier {
     func body(content: Content) -> some View {
         let points = size * min(hundred / 100, 1.45)
         if isNumber { content.font(.system(size: points, weight: .semibold).width(.condensed).monospacedDigit()) }
-        else { content.font(.system(size: points, weight: .bold)).tracking(points * -0.022) }
+        else { content.font(.system(size: points, weight: .bold)).tracking(points * -0.03) }
     }
 }
 
-/// The page behind every screen, with one soft light in the corner.
+/// The page behind every screen, with one soft light: in the corner, or behind the watch where there is one.
 struct Backdrop: View {
     var light = Color.clear
+    var center = UnitPoint.topTrailing
     var body: some View {
         ZStack {
             Theme.page
-            RadialGradient(colors: [light.opacity(0.20), light.opacity(0.06), .clear], center: .topTrailing, startRadius: 0, endRadius: 440)
+            RadialGradient(colors: center == .topTrailing ? [light.opacity(0.20), light.opacity(0.06), .clear] : [light.opacity(0.38), light.opacity(0.12), light.opacity(0.03), .clear], center: center, startRadius: 0, endRadius: center == .topTrailing ? 440 : 330)
+                .animation(Theme.spring, value: light)
         }
         .ignoresSafeArea()
     }
 }
 
 /// What cards are made of. The light, if any, is the colour of what the card measures.
+/// The lit card also gets an outer frame whose edge glows where the light falls, after the
+/// Glowing Effect card on 21st.dev (Manu Arora, Aceternity UI, MIT), redrawn for SwiftUI and without the pointer tracking.
 struct Surface: View {
     var light: Color?
     var radius: CGFloat = 26
@@ -58,6 +62,18 @@ struct Surface: View {
             .overlay { if let light { shape.fill(RadialGradient(colors: [light.opacity(0.20), .clear], center: .topTrailing, startRadius: 0, endRadius: 300)) } }
             .overlay { shape.strokeBorder(Theme.edge, lineWidth: 1) }
             .shadow(color: .black.opacity(0.30), radius: 16, y: 10)
+            .background { if let light { rim(light) } }
+    }
+
+    private func rim(_ light: Color) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius + 5, style: .continuous)
+        return shape.fill(.white.opacity(0.035))
+            .overlay { shape.strokeBorder(.white.opacity(0.10), lineWidth: 1) }
+            .overlay {
+                // Brightest at the top right, gone a quarter of the way round on both sides.
+                shape.strokeBorder(AngularGradient(stops: [.init(color: light.opacity(0), location: 0), .init(color: light.opacity(0), location: 0.58), .init(color: light.opacity(0.95), location: 0.87), .init(color: light.opacity(0), location: 1)], center: .center), lineWidth: 1.5)
+            }
+            .padding(-5)
     }
 }
 
@@ -79,7 +95,8 @@ struct Plate: View {
     var body: some View {
         Image(systemName: icon).font(.system(size: 14, weight: .semibold)).foregroundStyle(color)
             .frame(width: 32, height: 32)
-            .background(Color.white.opacity(0.10), in: .rect(cornerRadius: 10, style: .continuous))
+            .background(Color.white.opacity(0.07), in: .rect(cornerRadius: 10, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.16), lineWidth: 1) }
             .accessibilityHidden(true)
     }
 }
@@ -99,10 +116,11 @@ struct Notice: View {
 struct Screen<Content: View>: View {
     var title: String?
     var light = Color.clear
+    var center = UnitPoint.topTrailing
     @ViewBuilder var content: Content
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
                 if let title { Text(title).heading(36).accessibilityAddTraits(.isHeader).padding(.top, 20).padding(.bottom, 8).padding(.leading, 4) }
                 content
             }
@@ -111,7 +129,8 @@ struct Screen<Content: View>: View {
         }
         // Keeps scrolled text from running under the clock and the Dynamic Island.
         .mask { VStack(spacing: 0) { LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14); Color.black }.ignoresSafeArea(edges: [.bottom, .horizontal]) }
-        .background { Backdrop(light: light) }
+        .background { Backdrop(light: light, center: center) }
+        .toolbarBackground(Theme.ground, for: .tabBar)
     }
 }
 

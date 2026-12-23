@@ -9,7 +9,7 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            Backdrop(light: Theme.good)
+            Theme.page.ignoresSafeArea()
             if model.onboarded {
                 TabView(selection: $tab) {
                     SwiftUI.Tab("Link", systemImage: "link", value: Tab.link) { LinkView(open: { tab = $0 }) }
@@ -41,7 +41,7 @@ struct LinkView: View {
     private var worst: Level { model.channels.map(\.level).max() ?? .unknown }
 
     var body: some View {
-        Screen {
+        Screen(light: Theme.color(model.watch.state == .connected ? worst : .unknown), center: typeSize.isAccessibilitySize ? UnitPoint(x: 0.3, y: 0.4) : UnitPoint(x: 0.77, y: 0.21)) {
             VStack(alignment: .leading, spacing: 0) {
                 header.padding(.top, 48).padding(.bottom, 62).padding(.leading, 4)
                 VStack(spacing: 0) {
@@ -75,7 +75,7 @@ struct LinkView: View {
                 Text(subline).note()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            WatchFace(status: model.watch.status, state: model.watch.state, light: Theme.color(model.watch.state == .connected ? worst : .unknown)).zIndex(-1)
+            WatchFace(status: model.watch.status, state: model.watch.state)
         }
     }
 
@@ -93,6 +93,7 @@ struct LinkView: View {
         .padding(.top, 2)
     }
 
+    /// Heart rate at a glance, after the column Sparkline on 21st.dev (Appica UI, MIT), drawn with Swift Charts.
     private var spark: some View {
         Chart(model.hourly) { h in
             BarMark(x: .value("Hour", h.hour), yStart: .value("Lowest", h.low), yEnd: .value("Highest", h.high), width: .fixed(6)).foregroundStyle(Theme.bodyBar).cornerRadius(3)
@@ -105,7 +106,7 @@ struct LinkView: View {
 
     private func figure(_ label: String, _ value: String, unit: String? = nil, icon: String, color: Color, _ tab: RootView.Tab, shape: Bool = false) -> some View {
         Button { open(tab) } label: {
-            Card(light: unit == nil ? nil : color) {
+            Card {
                 HStack(alignment: .bottom, spacing: 12) {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 10) {

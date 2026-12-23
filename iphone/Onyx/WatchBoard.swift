@@ -5,7 +5,6 @@ struct WatchFace: View {
     var status: WatchStatus?
     var state = WatchConnection.State.connected
     var size: CGFloat = 158
-    var light = Theme.good
     @Environment(\.accessibilityReduceMotion) private var still
 
     private var on: Bool { state == .connected }
@@ -33,7 +32,6 @@ struct WatchFace: View {
         }
         .frame(width: size, height: size)
         .background(alignment: .top) { strap }
-        .background { Circle().fill(RadialGradient(colors: [light.opacity(0.34), light.opacity(0.10), .clear], center: .center, startRadius: size * 0.42, endRadius: size * 1.25)).frame(width: size * 2.5, height: size * 2.5).animation(Theme.spring, value: light) }
         .anchorPreference(key: BoardAnchors.self, value: .bounds) { BoardAnchors.Value(watch: $0) }
         .accessibilityElement()
         .accessibilityLabel("Watch")
@@ -188,7 +186,7 @@ extension View {
         backgroundPreferenceValue(BoardAnchors.self) { a in
             GeometryReader { g in
                 let panel = a.panel.map { g[$0] }
-                if let panel { Surface().frame(width: panel.width, height: panel.height).offset(x: panel.minX, y: panel.minY).animation(Theme.spring, value: panel) }
+                if let panel { Surface(light: Theme.color(channels.map(\.level).max() ?? .unknown)).frame(width: panel.width, height: panel.height).offset(x: panel.minX, y: panel.minY).animation(Theme.spring, value: panel) }
                 if let w = a.watch {
                     let watch = g[w]
                     ForEach(Array(channels.enumerated()), id: \.element.id) { i, c in
