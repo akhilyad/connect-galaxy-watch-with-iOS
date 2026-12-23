@@ -65,6 +65,7 @@ struct OnboardingView: View {
                 title("Keep heart rate and steps")
                 Text("The watch measures them. Onyx can save them to Apple Health on this iPhone.").note()
                 if model.health.status == .on { Label("Saving to Apple Health", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.good) }
+                if let p = model.health.problem { Notice(text: p, level: .bad) }
             }
         case .log:
             VStack(alignment: .leading, spacing: 18) {

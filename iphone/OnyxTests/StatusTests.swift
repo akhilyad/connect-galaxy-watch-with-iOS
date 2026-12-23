@@ -13,6 +13,11 @@ final class StatusTests: XCTestCase {
         Channel.all(s, connected: connected, version: version, now: now).first { $0.kind == k }!
     }
 
+    func testMissingHealthPermissionIsExplained() {
+        XCTAssertTrue(HealthWriter.explain("Missing com.apple.developer.healthkit entitlement.").contains("installed"))
+        XCTAssertEqual(HealthWriter.explain("Something else"), "Something else")
+    }
+
     func testEverythingGood() {
         XCTAssertEqual(Channel.all(status(), connected: true, version: 2, now: now).map(\.level), [.good, .good, .good, .good])
         XCTAssertNil(status().lastCall)
