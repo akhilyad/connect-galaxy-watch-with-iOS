@@ -179,15 +179,22 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
     /** iOS shows its notification service only to accessories the user allows, and Android caches the old list, so look again. */
     private fun rediscover(g: BluetoothGatt) {
         synchronized(ops) { ops.clear(); busy = false }
-        // Not a public call. When Android refuses it, the plain lookup below still runs.
-        runCatching { BluetoothGatt::class.java.getMethod("refresh").invoke(g) }
-        main.postDelayed({ if (g === gatt && linkUp) g.discoverServices() }, 500)
+        dropCache(g)
+        look(500)
     }
+
+    /** Not a public call. When Android refuses it, the plain lookup still runs. */
+    private fun dropCache(g: BluetoothGatt) { runCatching { BluetoothGatt::class.java.getMethod("refresh").invoke(g) } }
+
+    /** Asks for the iPhone's services after [ms]. A newer call replaces one still waiting. */
+    private fun look(ms: Long) { main.removeCallbacks(lookNow); main.postDelayed(lookNow, ms) }
+    private val lookNow = Runnable { gatt?.let { if (linkUp) { if (looks > 1) dropCache(it); it.discoverServices() } } }
+    private var looks = 0                           // looks in a row that found no iPhone service
     private val lookAgain = Runnable { gatt?.let { if (linkUp && !NowPlaying.notifications) rediscover(it) } }
 
     @Synchronized fun close() {
         runCatching { gatt?.close() }
-        linkUp = false; refreshed = false; NowPlaying.notifications = false
+        linkUp = false; refreshed = false; looks = 0; main.removeCallbacks(lookNow); NowPlaying.notifications = false
         main.removeCallbacks(lookAgain); main.removeCallbacks(readOld); main.removeCallbacks(checkSubscribed)
         gatt = null; control = null; remote = null; entityAttribute = null; inFlight = null; ready = false; busy = false
         readQueue.clear()
@@ -282,14 +289,28 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
             }
         }
 
-        override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) { log("ANCS: mtu=$mtu"); g.discoverServices() }
+        override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) { log("ANCS: mtu=$mtu"); if (looks == 0) look(0) }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
             log("ANCS: services found: " + g.services.joinToString { it.uuid.toString().take(8) })
-            if (IPHONE_SERVICES.none { g.getService(it) != null }) {
+            if (g !== gatt) return
+            val found = Reconnect.judge(IPHONE_SERVICES.any { g.getService(it) != null }, g.services.size, g.device.address == Phone.address(ctx))
+            if (found == Reconnect.Found.LOOK_AGAIN) {
+                if (looks >= Reconnect.LOOKS) {
+                    log("ANCS: the iPhone still shows no services, connecting again")
+                    synchronized(this@AncsClient) { close(); if (!stopped) main.postDelayed(reconnectTask, Reconnect.delayMs(attempt)) }
+                } else {
+                    val wait = Reconnect.lookMs(looks++)
+                    log("ANCS: no iPhone services yet, looking again in $wait ms")
+                    look(wait)
+                }
+                return
+            }
+            looks = 0; main.removeCallbacks(lookNow)
+            if (found == Reconnect.Found.OTHER) {
                 log("ANCS: this device is not an iPhone, leaving it alone")
                 val next = synchronized(this@AncsClient) { notIphones.add(g.device.address); close(); pending.also { pending = null } }
-                if (next != null) connect(next) else reconnect()
+                if (next != null) connect(next) else if (!stopped) main.postDelayed(reconnectTask, Reconnect.delayMs(attempt))
                 return
             }
             if (g.device.bondState == BluetoothDevice.BOND_BONDED) Phone.save(ctx, g.device.address)
@@ -325,7 +346,7 @@ class AncsClient(private val ctx: Context, private val log: (String) -> Unit) {
         }
 
         /** iOS publishes ANCS only once Share System Notifications is on, so look again when it says its services changed. */
-        override fun onServiceChanged(g: BluetoothGatt) { log("ANCS: the iPhone's services changed"); if (control == null) g.discoverServices() }
+        override fun onServiceChanged(g: BluetoothGatt) { log("ANCS: the iPhone's services changed"); if (control == null && looks == 0) look(500) }
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
             log("ANCS: subscribe ${d.characteristic.uuid.toString().take(8)} status=$status")
