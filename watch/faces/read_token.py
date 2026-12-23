@@ -2,5 +2,5 @@
 import re
 import sys
 
-found = re.search(r"token:?\s*(\S+)", open(sys.argv[1]).read(), re.I)
+found = re.search(r"generated token: (\S+)", open(sys.argv[1]).read())
 print(found[1]) if found else sys.exit("no token")
