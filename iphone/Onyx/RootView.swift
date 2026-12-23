@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 
 struct RootView: View {
@@ -8,7 +9,7 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            Theme.ground.ignoresSafeArea()
+            Theme.page.ignoresSafeArea()
             if model.onboarded {
                 TabView(selection: $tab) {
                     SwiftUI.Tab("Link", systemImage: "link", value: Tab.link) { LinkView(open: { tab = $0 }) }
@@ -40,16 +41,20 @@ struct LinkView: View {
     private var worst: Level { model.channels.map(\.level).max() ?? .unknown }
 
     var body: some View {
-        Screen {
+        Screen(light: Theme.color(model.watch.state == .connected ? worst : .unknown), center: typeSize.isAccessibilitySize ? UnitPoint(x: 0.3, y: 0.4) : UnitPoint(x: 0.77, y: 0.21)) {
             VStack(alignment: .leading, spacing: 0) {
-                header.padding(.top, 48).padding(.bottom, 60)
-                ForEach(model.channels) { c in
-                    ChannelRow(channel: c, isOpen: selected == c.kind, isLast: c.kind == model.channels.last?.kind, fix: fix(c)) { selected = selected == c.kind ? nil : c.kind }
+                header.padding(.top, 48).padding(.bottom, 62).padding(.leading, 4)
+                VStack(spacing: 0) {
+                    ForEach(model.channels) { c in
+                        ChannelRow(channel: c, isOpen: selected == c.kind, isLast: c.kind == model.channels.last?.kind, fix: fix(c)) { selected = selected == c.kind ? nil : c.kind }
+                    }
                 }
+                .padding(.vertical, 4)
+                .strandPanel()
             }
             .strands(model.channels)
             if model.watch.state == .connected, let p = model.watch.status?.clockProblem() { Notice(text: p).padding(.vertical, 6) }
-            today.padding(.top, 14)
+            today
         }
         // A new problem opens by itself, so its fix is on screen without looking for it.
         .onChange(of: model.channels.first { $0.level == .bad || $0.level == .warn }?.kind, initial: true) { _, now in
@@ -66,7 +71,7 @@ struct LinkView: View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 76)) : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
         return layout {
             VStack(alignment: .leading, spacing: 8) {
-                Text(headline).display(40).lineSpacing(-2).contentTransition(.opacity).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                Text(headline).heading(31).contentTransition(.opacity).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 Text(subline).note()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -74,26 +79,51 @@ struct LinkView: View {
         }
     }
 
+    /// The day in figures: heart rate with its shape, then the two counts.
     private var today: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 18)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
-        return Card {
-            layout {
-                figure("Alerts today", "\(model.alertsToday.count)", .alerts)
-                figure("Heart rate", model.heart.map { "\(Int($0.bpm.rounded()))" } ?? "None", .health)
-                figure("Steps today", model.steps.formatted(), .health)
+        let pair = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+        return VStack(spacing: 12) {
+            figure("Heart rate", model.heart.map { "\(Int($0.bpm.rounded()))" } ?? "None", unit: model.heart == nil ? nil : "bpm", icon: "heart.fill", color: Theme.body, .health,
+                   shape: model.hourly.count > 1 && !typeSize.isAccessibilitySize)
+            pair {
+                figure("Alerts today", "\(model.alertsToday.count)", icon: "message.fill", color: .white, .alerts)
+                figure("Steps today", model.steps.formatted(), icon: "figure.walk", color: Theme.body, .health)
             }
         }
+        .padding(.top, 2)
     }
 
-    private func figure(_ label: String, _ value: String, _ tab: RootView.Tab) -> some View {
+    /// Heart rate at a glance, after the column Sparkline on 21st.dev (Appica UI, MIT), drawn with Swift Charts.
+    private var spark: some View {
+        Chart(model.hourly) { h in
+            BarMark(x: .value("Hour", h.hour), yStart: .value("Lowest", h.low), yEnd: .value("Highest", h.high), width: .fixed(6)).foregroundStyle(Theme.bodyBar).cornerRadius(3)
+        }
+        .chartXAxis(.hidden).chartYAxis(.hidden)
+        .chartXScale(domain: .automatic(includesZero: false), range: .plotDimension(padding: 4))
+        .chartYScale(domain: .automatic(includesZero: false))
+        .frame(maxWidth: 170).frame(height: 62)
+    }
+
+    private func figure(_ label: String, _ value: String, unit: String? = nil, icon: String, color: Color, _ tab: RootView.Tab, shape: Bool = false) -> some View {
         Button { open(tab) } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(value).display(32).contentTransition(.numericText())
-                Text(label).font(.footnote).foregroundStyle(Theme.quiet)
+            Card {
+                HStack(alignment: .bottom, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 10) {
+                            Plate(icon: icon, color: color)
+                            Text(label).font(.subheadline.weight(.medium)).foregroundStyle(Theme.quiet)
+                        }
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(value).display(40).contentTransition(.numericText())
+                            if let unit { Text(unit).font(.subheadline).foregroundStyle(Theme.quiet) }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if shape { spark }
+                }
             }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(label).accessibilityValue(value)
+            .accessibilityLabel(label).accessibilityValue(unit.map { "\(value) \($0)" } ?? value)
         }
         .buttonStyle(PressStyle())
         .accessibilityHint("Opens \(tab == .alerts ? "Alerts" : "Health")")
@@ -170,9 +200,9 @@ struct ChannelRow: View {
                 .padding(.leading, 52).padding(.top, 2).padding(.bottom, 18)
                 .transition(.opacity.combined(with: .offset(y: -8)))
             }
-            if !isLast { Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, 52) }
+            if !isLast { Divide().padding(.leading, 52) }
         }
-        .padding(.leading, 32)
+        .padding(.leading, 46).padding(.trailing, 16)
     }
 
     @ViewBuilder private var summary: some View {

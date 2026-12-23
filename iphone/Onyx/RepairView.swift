@@ -70,7 +70,7 @@ struct RepairView: View {
             Text("Onyx \(OnlineLog.version)\(model.watch.status.map { ", WatchLink \($0.app)" } ?? "")").note().padding(.horizontal, 4)
         }
         .tint(Theme.good)
-        .sheet(isPresented: $pairing) { NavigationStack { ScrollView { PairingSteps().padding(22) }.background(Theme.ground).navigationTitle("Pair the watch").toolbar { Button("Done") { pairing = false } } } }
+        .sheet(isPresented: $pairing) { NavigationStack { ScrollView { PairingSteps().padding(16) }.background { Backdrop(light: Theme.good) }.navigationTitle("Pair the watch").toolbar { Button("Done") { pairing = false } } } }
         .onChange(of: contactsOn) { _, on in
             guard on != ContactsSender.isOn else { return }
             guard on else { return ContactsSender.turnOff() }
@@ -99,10 +99,10 @@ struct Tile<Icon: View>: View {
                 Text(text).font(.subheadline).foregroundStyle(filled ? Theme.ground.opacity(0.72) : Theme.quiet)
             }
             .multilineTextAlignment(.leading)
-            .padding(18)
+            .padding(20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .foregroundStyle(filled ? Theme.ground : .white)
-            .background(filled ? Color.white : Theme.card, in: .rect(cornerRadius: 22))
+            .background { if filled { RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Theme.bright).shadow(color: .black.opacity(0.30), radius: 16, y: 10) } else { Surface() } }
             .opacity(enabled ? 1 : 0.4)
         }
         .buttonStyle(PressStyle())
