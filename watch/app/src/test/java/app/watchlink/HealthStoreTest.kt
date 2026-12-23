@@ -29,7 +29,7 @@ class HealthStoreTest {
         store.addSteps(listOf(HealthStore.Steps(t - 5000, t - 1000, 90), HealthStore.Steps(t, t + 1000, 12), HealthStore.Steps(t + 1000, t + 2000, 30)))
         store.addHeart(listOf(HealthStore.Heart(t, 72.0), HealthStore.Heart(t + 1, 80.5)))
         assertEquals(42L, store.stepsToday())
-        assertEquals(81, store.lastHeart())
+        assertEquals(81, store.lastHeart(t + 60_000)); assertEquals(null, store.lastHeart(t + 1 + 30 * 60_000))
     }
 
     @Test fun keepsTodayEvenWhenConfirmed() {

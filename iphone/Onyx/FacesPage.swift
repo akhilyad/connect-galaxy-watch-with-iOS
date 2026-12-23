@@ -173,7 +173,7 @@ struct TilesPage: View {
             if search.isEmpty {
                 Card {
                     VStack(spacing: 14) {
-                        TilePreview(lines: TileLine.chosen(number), status: watch.status, heart: model.heart.map { Int($0.bpm.rounded()) }, steps: model.steps)
+                        TilePreview(lines: TileLine.chosen(number), status: watch.status, heart: model.heart?.current(), steps: model.steps)
                         Text(state).font(.footnote).foregroundStyle(watch.failures["tile"] == nil ? Theme.quiet : Theme.bad).contentTransition(.opacity)
                     }
                     .frame(maxWidth: .infinity)

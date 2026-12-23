@@ -20,7 +20,7 @@ struct SettingsPage: View {
                 .disabled(!connected)
                 Rows {
                     link(.link, icon: "link", color: Badge.teal, detail: model.headline)
-                    link(.health, icon: "heart.fill", color: Badge.red, detail: model.heart.map { "\(Int($0.bpm.rounded())) bpm, \(model.steps.formatted()) steps today" } ?? "Heart rate and steps")
+                    link(.health, icon: "heart.fill", color: Badge.red, detail: model.heart.map { "\(Int($0.bpm.rounded())) bpm \($0.date.ago), \(model.steps.formatted()) steps today" } ?? "Heart rate and steps")
                 }
                 Rows {
                     link(.notifications, icon: "bell.fill", color: Badge.orange, detail: model.rules.muted.isEmpty ? "All apps" : "\(model.rules.muted.count) app\(model.rules.muted.count == 1 ? "" : "s") turned off")

@@ -15,7 +15,7 @@ struct WatchPage: View {
                     Spacer(minLength: 12)
                     VStack(spacing: 18) {
                         Button { open(.link) } label: {
-                            WatchPicture(status: model.watch.status, state: model.watch.state, heart: model.heart.map { Int($0.bpm.rounded()) }, steps: model.steps,
+                            WatchPicture(status: model.watch.status, state: model.watch.state, heart: model.heart?.current(), steps: model.steps,
                                          size: min(g.size.width * 0.60, typeSize.isAccessibilitySize ? 170 : max(150, (g.size.height - 210) / 1.75), 270))
                         }
                         .buttonStyle(PressStyle()).accessibilityHint("Opens the link's details")

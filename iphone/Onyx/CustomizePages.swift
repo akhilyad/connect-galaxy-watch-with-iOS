@@ -37,7 +37,7 @@ struct QuickPanelPage: View {
         let sound: [Setting] = Self.sound.filter { c[$0.key] != nil }
         let open: [Setting] = Self.display.filter { c[$0.key]?.allowed == true }
         let shut: [Setting] = Self.display.filter { c[$0.key]?.allowed == false }
-        if !sound.isEmpty { Rows(title: "Sound") { ForEach(sound, id: \.key) { s in row(s, c[s.key]!) } } }
+        if !sound.isEmpty { Rows(title: "Sound", note: muted ? "The watch's sound is off. If it is set to vibrate, calls and alerts still buzz." : nil) { ForEach(sound, id: \.key) { s in row(s, c[s.key]!) } } }
         if !open.isEmpty { Rows(title: "Screen and quiet") { ForEach(open, id: \.key) { s in row(s, c[s.key]!) } } }
         if !shut.isEmpty {
             Rows(title: "Only on the watch for now", note: "WatchLink isn't allowed to change these yet. Change them in the watch's own quick panel or settings.") {
@@ -45,6 +45,8 @@ struct QuickPanelPage: View {
             }
         }
     }
+
+    private var muted: Bool { watch.value("ring") == 0 && watch.value("alert") == 0 }
 
     private func reading(_ s: Setting, _ c: WatchControl) -> String? {
         guard let v = c.value else { return nil }
