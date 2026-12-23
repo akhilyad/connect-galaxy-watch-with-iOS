@@ -104,7 +104,7 @@ object Faces {
     private fun ask(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("face", "Watch face from the iPhone", NotificationManager.IMPORTANCE_HIGH))
-        nm.notify("face", 1, Notification.Builder(ctx, "face").setSmallIcon(R.drawable.ic_launcher)
+        nm.notify("face", 1, Notification.Builder(ctx, "face").setSmallIcon(R.drawable.ic_mark)
             .setContentTitle("New watch face").setContentText("Tap to show it, then tap Allow").setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivity(ctx, 78, Intent(ctx, FaceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build())
     }

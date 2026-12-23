@@ -52,7 +52,7 @@ object Catalog {
         if (android.provider.Settings.canDrawOverlays(ctx)) return runCatching { ctx.startActivity(intent) }.fold({ Opened.OPENED }, { Opened.MISSING })
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(android.app.NotificationChannel("open", "Apps opened from the iPhone", NotificationManager.IMPORTANCE_HIGH))
-        nm.notify("open", 1, android.app.Notification.Builder(ctx, "open").setSmallIcon(R.drawable.ic_launcher)
+        nm.notify("open", 1, android.app.Notification.Builder(ctx, "open").setSmallIcon(R.drawable.ic_mark)
             .setContentTitle("Open ${app.loadLabel(pm)}").setContentText("Tap to open").setAutoCancel(true).setTimeoutAfter(60_000)
             .setContentIntent(PendingIntent.getActivity(ctx, 77, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build())
         return Opened.ASKED

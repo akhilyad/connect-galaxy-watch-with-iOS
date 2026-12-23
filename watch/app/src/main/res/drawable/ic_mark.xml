@@ -1,0 +1,5 @@
+<!-- The logo's outline in one colour, for notifications and other places that tint their icons. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="1932" android:viewportHeight="1932">
+    <path android:fillColor="#FFFFFF" android:fillType="evenOdd" android:pathData="M1521,347A834,834 0,0 0,347 1521ZM1200,384A622,622 0,0 0,343 966A105,105 0,0 0,524 1055Z" />
+    <path android:fillColor="#FFFFFF" android:fillType="evenOdd" android:pathData="M411,1585A834,834 0,0 0,1585 411ZM738,1546A622,622 0,0 0,1589 966A108,108 0,0 0,1407 877Z" />
+</vector>

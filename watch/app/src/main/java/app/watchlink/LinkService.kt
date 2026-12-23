@@ -51,7 +51,7 @@ class LinkService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("link", "Phone link", NotificationManager.IMPORTANCE_MIN))
         val n = Notification.Builder(this, "link").setContentTitle("WatchLink phone link")
-            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth).setOngoing(true).build()
+            .setSmallIcon(R.drawable.ic_mark).setOngoing(true).build()
         startForeground(3, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         if (link == null) {
             LinkLog.log("service started")
