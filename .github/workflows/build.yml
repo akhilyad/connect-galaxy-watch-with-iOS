@@ -35,7 +35,8 @@ jobs:
         run: |
           set -euo pipefail
           SIM=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r,l in sorted(d.items(), reverse=True) if "iOS" in r for x in l if x["name"].startswith("iPhone")))')
-          xcodebuild test -project Onyx.xcodeproj -scheme Onyx -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath "$RUNNER_TEMP/sim" CODE_SIGN_IDENTITY=- | tail -80
+          xcodebuild test -project Onyx.xcodeproj -scheme Onyx -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath "$RUNNER_TEMP/sim" CODE_SIGN_IDENTITY=- > "$RUNNER_TEMP/test.log" || { grep -E "error:|failed" "$RUNNER_TEMP/test.log" | sort -u | head -60; tail -40 "$RUNNER_TEMP/test.log"; exit 1; }
+          tail -30 "$RUNNER_TEMP/test.log"
       # The screens with made-up data, to look at without an iPhone.
       - name: Screenshots
         run: |
