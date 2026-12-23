@@ -9,12 +9,12 @@
 Calls, notifications and music from the iPhone, on the watch.<br />
 Watch faces, settings and health readings from the watch, on the iPhone.
 
-[![Build](https://github.com/akhilyad/galaxy-watch-iphone/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/akhilyad/galaxy-watch-iphone/actions/workflows/build.yml)
+[![Build](https://github.com/akhilyad/connect-galaxy-watch-with-iOS/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/akhilyad/connect-galaxy-watch-with-iOS/actions/workflows/build.yml)
 ![iOS 18 or later](https://img.shields.io/badge/iOS-18%2B-000000?style=flat-square&logo=apple)
 ![Android API 33 or later on the watch](https://img.shields.io/badge/Wear%20OS-API%2033%2B-4285F4?style=flat-square&logo=wearos&logoColor=white)
-[![GitHub stars](https://img.shields.io/github/stars/akhilyad/galaxy-watch-iphone?style=flat-square&logo=github)](https://github.com/akhilyad/galaxy-watch-iphone/stargazers)
+[![GitHub stars](https://img.shields.io/github/stars/akhilyad/connect-galaxy-watch-with-iOS?style=flat-square&logo=github)](https://github.com/akhilyad/connect-galaxy-watch-with-iOS/stargazers)
 
-<a href="#get-started"><img alt="Get started" src="https://img.shields.io/badge/Get%20started-0B7A4B?style=for-the-badge" height="40"></a> <a href="https://github.com/akhilyad/galaxy-watch-iphone/releases/latest"><img alt="Download the latest release" src="https://img.shields.io/badge/Download-1F6FEB?style=for-the-badge&logo=github&logoColor=white" height="40"></a>
+<a href="#get-started"><img alt="Get started" src="https://img.shields.io/badge/Get%20started-0B7A4B?style=for-the-badge" height="40"></a> <a href="https://github.com/akhilyad/connect-galaxy-watch-with-iOS/releases/latest"><img alt="Download the latest release" src="https://img.shields.io/badge/Download-1F6FEB?style=for-the-badge&logo=github&logoColor=white" height="40"></a>
 
 <br />
 
@@ -44,7 +44,7 @@ You need the watch, the iPhone, and a computer with
 
 ### 1. Install WatchLink on the watch
 
-Download [`WatchLink-watch.apk`](https://github.com/akhilyad/galaxy-watch-iphone/releases/latest/download/WatchLink-watch.apk).
+Download [`WatchLink-watch.apk`](https://github.com/akhilyad/connect-galaxy-watch-with-iOS/releases/latest/download/WatchLink-watch.apk).
 On the watch, turn on **Developer options** and **Wireless debugging**. Then, with
 the addresses and code the watch shows:
 
@@ -70,7 +70,7 @@ Notifications, calls and music now go to the watch. You can stop here.
 
 ### 3. Add Onyx to the iPhone (optional)
 
-Download [`Onyx-iphone.ipa`](https://github.com/akhilyad/galaxy-watch-iphone/releases/latest/download/Onyx-iphone.ipa).
+Download [`Onyx-iphone.ipa`](https://github.com/akhilyad/connect-galaxy-watch-with-iOS/releases/latest/download/Onyx-iphone.ipa).
 It isn't signed for a real iPhone, so install it with a tool that signs it with your
 Apple Account.
 [iloader](https://github.com/nab138/iloader) 2.4.5 has worked. Then open Onyx, tap
@@ -236,9 +236,9 @@ Use `-demo trouble` for a failing link. The screen names are listed in
 
 ## Contributing
 
-[Open an issue](https://github.com/akhilyad/galaxy-watch-iphone/issues) for a bug,
+[Open an issue](https://github.com/akhilyad/connect-galaxy-watch-with-iOS/issues) for a bug,
 with your watch model and both app versions, or
-[send a pull request](https://github.com/akhilyad/galaxy-watch-iphone/pulls).
+[send a pull request](https://github.com/akhilyad/connect-galaxy-watch-with-iOS/pulls).
 Results from other Galaxy Watch models are especially useful.
 
 ## Credits and license
