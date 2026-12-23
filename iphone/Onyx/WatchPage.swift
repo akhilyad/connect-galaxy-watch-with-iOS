@@ -16,13 +16,13 @@ struct WatchPage: View {
                     VStack(spacing: 18) {
                         Button { open(.link) } label: {
                             WatchPicture(status: model.watch.status, state: model.watch.state, heart: model.heart.map { Int($0.bpm.rounded()) }, steps: model.steps,
-                                         size: min(g.size.width * 0.60, typeSize.isAccessibilitySize ? 170 : max(150, (g.size.height - 190) / 1.75), 270))
+                                         size: min(g.size.width * 0.60, typeSize.isAccessibilitySize ? 170 : max(150, (g.size.height - 210) / 1.75), 270))
                         }
                         .buttonStyle(PressStyle()).accessibilityHint("Opens the link's details")
                         state
                     }
                     .frame(maxWidth: .infinity)
-                    Spacer(minLength: 8)
+                    Spacer(minLength: 22)
                 }
                 .padding(.horizontal, 24).padding(.top, 20)
                 .frame(minHeight: g.size.height)

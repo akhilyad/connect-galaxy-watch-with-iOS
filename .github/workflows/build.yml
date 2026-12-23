@@ -18,6 +18,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17", cache: gradle }   # Maven Central limits how often it can be asked
+      - name: Watch faces
+        run: faces/build.sh
       - run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
       - uses: actions/upload-artifact@v4
         with:
@@ -57,13 +59,13 @@ jobs:
             SIM=$(find_sim "${want%=*}")
             xcrun simctl bootstatus "$SIM" -b >/dev/null
             xcrun simctl install "$SIM" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Onyx.app"
-            shoot "$SIM" "${want#*=}" good:watch trouble:watch trouble:link good:notifications good:quick good:tiles good:apps good:faces good:settings good:health good:hello good:pair
+            shoot "$SIM" "${want#*=}" good:watch trouble:watch trouble:link good:notifications good:quick good:tiles good:apps good:faces good:settings good:health good:hello good:pair trouble:faces trouble:tiles
           done
           xcrun simctl ui "$SIM" appearance dark
-          shoot "$SIM" dark- good:watch trouble:link good:notifications good:quick good:settings good:hello
+          shoot "$SIM" dark- good:watch trouble:link good:notifications good:quick good:settings good:hello good:faces good:tiles
           xcrun simctl ui "$SIM" appearance light
           xcrun simctl ui "$SIM" content_size accessibility-large
-          shoot "$SIM" large- good:watch trouble:link good:quick good:settings good:pair
+          shoot "$SIM" large- good:watch trouble:link good:quick good:settings good:pair good:faces good:tiles
       - name: Build for iPhone
         run: |
           set -euo pipefail

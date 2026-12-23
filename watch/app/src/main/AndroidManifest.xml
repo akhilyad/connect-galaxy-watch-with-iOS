@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <!-- Faces.kt checks for Wear OS 6 before it touches this library. -->
+    <uses-sdk tools:overrideLibrary="androidx.wear.watchfacepush" />
     <uses-feature android:name="android.hardware.type.watch" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
@@ -26,6 +28,9 @@
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Onyx's own watch faces. The second one is asked for on the watch. -->
+    <uses-permission android:name="com.google.wear.permission.PUSH_WATCH_FACES" />
+    <uses-permission android:name="com.google.wear.permission.SET_PUSHED_WATCH_FACE_AS_ACTIVE" />
     <queries>
         <package android:name="com.google.android.wearable.healthservices" />
         <!-- For the lists of apps, tiles and watch faces. -->
@@ -44,6 +49,19 @@
             <intent-filter><action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" /></intent-filter>
             <meta-data android:name="androidx.wear.tiles.PREVIEW" android:resource="@drawable/preview_music" />
         </service>
+        <service android:name=".tiles.GlanceTileService" android:exported="true" android:label="Onyx"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter><action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" /></intent-filter>
+            <meta-data android:name="androidx.wear.tiles.PREVIEW" android:resource="@drawable/preview_glance" />
+        </service>
+        <!-- The photo for Onyx's photo face, which may use it without another question. -->
+        <service android:name=".PhotoSource" android:exported="true" android:label="Photo from the iPhone" android:icon="@drawable/ic_launcher"
+            android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
+            <intent-filter><action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" /></intent-filter>
+            <meta-data android:name="android.support.wearable.complications.SUPPORTED_TYPES" android:value="PHOTO_IMAGE" />
+            <meta-data android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS" android:value="0" />
+            <meta-data android:name="android.support.wearable.complications.SAFE_WATCH_FACES" android:value="app.watchlink.watchfacepush.photo" />
+        </service>
         <receiver android:name=".RestartReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
@@ -55,6 +73,7 @@
         <activity android:name=".InCallActivity" android:exported="false" android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTop" android:excludeFromRecents="true" />
         <activity android:name=".RecentActivity" android:exported="false" android:label="Messages" />
         <activity android:name=".MusicActivity" android:exported="false" android:label="Music" />
+        <activity android:name=".FaceActivity" android:exported="false" android:label="Watch face" android:excludeFromRecents="true" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

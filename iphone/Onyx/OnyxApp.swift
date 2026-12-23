@@ -5,6 +5,11 @@ struct OnyxApp: App {
     @State private var model = AppModel()
     @Environment(\.scenePhase) private var phase
 
+    init() {
+        // The titles of the inner pages, as light as the ones above the docks.
+        UINavigationBar.appearance().largeTitleTextAttributes = [.font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: .systemFont(ofSize: 34, weight: .regular))]
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView().environment(model).tint(Theme.ink)

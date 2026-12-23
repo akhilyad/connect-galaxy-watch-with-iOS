@@ -11,6 +11,7 @@ enum LinkProtocol {
 
     static let list: UInt8 = 0x01, get: UInt8 = 0x02, status: UInt8 = 0x03, apps: UInt8 = 0x05, catalog: UInt8 = 0x06
     static let rules: UInt8 = 0x44, find: UInt8 = 0x45, restartAlerts: UInt8 = 0x46, set: UInt8 = 0x47, open: UInt8 = 0x48
+    static let photo: UInt8 = 0x49, photoEnd: UInt8 = 0x4A
     static let synced: UInt8 = 0x41, contacts: UInt8 = 0x42, ack: UInt8 = 0x43
 
     enum Frame: Equatable {
@@ -60,6 +61,15 @@ enum LinkProtocol {
 
     /// SET and OPEN: the request number comes back in the watch's answer.
     static func request(_ command: UInt8, _ number: UInt16, _ text: String) -> Data { Data([command]) + number.littleEndianData + Data(text.utf8) }
+
+    /// A photo in numbered pieces, then its size and checksum. An empty photo removes the one on the watch.
+    static func photoCommands(_ d: Data, request: UInt16, limit: Int) -> [Data] {
+        let step = max(1, limit - 3)
+        let parts = stride(from: 0, to: d.count, by: step).enumerated().map { i, at in
+            Data([photo]) + UInt16(i).littleEndianData + d.subdata(in: at..<min(at + step, d.count))
+        }
+        return parts + [Data([photoEnd]) + request.littleEndianData + UInt32(d.count).littleEndianData + CRC32.checksum(d).littleEndianData]
+    }
 
     static func getCommand(name: String, offset: Int, length: Int, chunk: UInt16) -> Data {
         let n = Data(name.utf8)

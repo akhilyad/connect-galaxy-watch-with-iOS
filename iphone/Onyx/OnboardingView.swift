@@ -21,10 +21,12 @@ struct OnboardingView: View {
             .frame(height: 44)
             .accessibilityElement(children: .contain).accessibilityLabel("Step \(step.rawValue + 1) of \(Step.allCases.count)")
             ScrollView {
-                page.id(step).padding(.top, step == .hello ? 0 : 26).padding(.bottom, 20).frame(maxWidth: .infinity, alignment: .leading)
+                page.id(step).padding(.top, step == .hello ? 0 : 26).padding(.bottom, 32).frame(maxWidth: .infinity, alignment: .leading)
                     .transition(still ? .opacity : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
             }
             .scrollBounceBehavior(.basedOnSize)
+            // Long text fades out above the button instead of being cut.
+            .mask { VStack(spacing: 0) { Color.black; LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 28) } }
             buttons.padding(.bottom, 14)
         }
         .padding(.horizontal, 24)

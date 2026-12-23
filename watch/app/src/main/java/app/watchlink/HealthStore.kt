@@ -33,6 +33,17 @@ class HealthStore(private val root: File, private val today: () -> LocalDate = L
         }
     }
 
+    private fun todayLines(name: String) = synchronized(lock) { File(File(root, today().format(DAY)), name).takeIf { it.exists() }?.readLines().orEmpty() }
+
+    /** Null before the first steps of the day. */
+    fun stepsToday(zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): Long? {
+        val midnight = today().atStartOfDay(zone).toInstant().toEpochMilli()
+        return todayLines("steps.csv").mapNotNull { l -> l.split(',').takeIf { it.size == 3 }?.takeIf { (it[0].toLongOrNull() ?: 0) >= midnight }?.get(2)?.toLongOrNull() }.takeIf { it.isNotEmpty() }?.sum()
+    }
+
+    /** Today's newest heart rate. */
+    fun lastHeart(): Int? = todayLines("hr.csv").lastOrNull()?.substringAfter(',')?.toDoubleOrNull()?.let { Math.round(it).toInt() }
+
     /** [acked] maps "day/file.csv" to the byte count the iPhone has confirmed. Today's files are never touched. */
     fun prune(acked: Map<String, Long>) = synchronized(lock) {
         val now = today()

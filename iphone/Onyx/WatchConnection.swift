@@ -24,6 +24,11 @@ final class WatchConnection: NSObject {
     private(set) var opening: WatchCatalog.Item?
     private(set) var opened: Opened?
     enum Opened: Equatable { case shown(String), asked(String), failed(String) }
+    /// The photo chosen here, how much of it has been sent, and whether the last try failed.
+    private(set) var photo: Data?
+    private(set) var photoProgress: Double?
+    private(set) var photoFailed = false
+    var hasPhoto: Bool { photo?.isEmpty == false }
     /// Checksum of the rules chosen here, set by the app model.
     var wantedRules: UInt32?
     /// Called when the watch turns out to hold other rules than the ones chosen here.
@@ -51,6 +56,13 @@ final class WatchConnection: NSObject {
     private var syncWanted = false
     private let answers = AnswerStore()
     private var openRequest: UInt16?
+    private var photoQueue: [Data] = []
+    private var photoCount = 0
+    private var photoRequest: UInt16?
+    private var photoTries = 0
+    /// One entry for each message not yet confirmed, in order: true for a piece of the photo.
+    private var unconfirmed: [Bool] = []
+    private var faceTimer: Task<Void, Never>?
     private var catalogAsked = Date.distantPast
     private var rulesReported = false
     private var syncBegan = Date.now
@@ -79,6 +91,7 @@ final class WatchConnection: NSObject {
         if let a = answers.load("apps") { apps = SeenApp.parse(a.data) }
         if let a = answers.load("catalog") { catalog = WatchCatalog(a.data) }
         changes.disconnected()
+        photo = WatchPhoto.load()
         if Self.hasPairedBefore { start() }
     }
 
@@ -136,7 +149,10 @@ final class WatchConnection: NSObject {
     func set(_ key: String, _ value: Int) {
         failures[key] = nil
         changes.want(key, value)
-        sendChanges()
+        guard key == "face" else { return sendChanges() }
+        // Putting a face on the watch takes seconds, so a few quick taps on the colours count as one.
+        faceTimer?.cancel()
+        faceTimer = Task { [weak self] in try? await Task.sleep(for: .milliseconds(700)); if !Task.isCancelled { self?.sendChanges() } }
     }
 
     /// What to show for a setting: the change under way, or else what the watch reported.
@@ -147,11 +163,49 @@ final class WatchConnection: NSObject {
         for c in changes.due() {
             send(LinkProtocol.request(LinkProtocol.set, c.request, "\(c.key)=\(c.value)"))
             Task { [weak self] in
-                try? await Task.sleep(for: .seconds(12))   // a file may be on its way first
+                try? await Task.sleep(for: .seconds(c.key == "face" ? 45 : 12))   // a file may be on its way first
                 guard let self, self.changes.changes.values.contains(where: { $0.request == c.request }) else { return }
                 if let key = self.changes.unanswered(c.request) { self.changeFailed(key, .silent) } else { self.sendChanges() }
             }
         }
+    }
+
+    // MARK: Photo
+
+    var photoInStep: Bool { photo.map(CRC32.checksum) == status?.photoChecksum }
+
+    /// Keeps the photo here and sends it now or on the next link. Empty data removes it.
+    func setPhoto(_ d: Data) {
+        photo = d; WatchPhoto.save(d)
+        photoQueue = []; photoRequest = nil; photoProgress = nil; photoTries = 0; photoFailed = false
+        sendPhoto()
+    }
+
+    private func sendPhoto() {
+        guard state == .connected, version >= 4, photoProgress == nil, photoTries < 2, let photo, status?.photoChecksum != nil, !photoInStep else { return }
+        let r = changes.nextRequest()
+        photoTries += 1; photoFailed = false; photoRequest = r; photoProgress = 0
+        photoQueue = LinkProtocol.photoCommands(photo, request: r, limit: writeLimit); photoCount = photoQueue.count
+        nextPiece()
+    }
+
+    /// One piece at a time, so other messages can go in between.
+    private func nextPiece() {
+        guard !photoQueue.isEmpty else { return }
+        photoProgress = Double(photoCount - photoQueue.count) / Double(photoCount)
+        send(photoQueue.removeFirst(), photo: true)
+        guard photoQueue.isEmpty, let r = photoRequest else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            if let self, self.photoRequest == r { self.photoEnded(false) }
+        }
+    }
+
+    private func photoEnded(_ ok: Bool) {
+        photoQueue = []; photoRequest = nil; photoProgress = nil; photoFailed = !ok
+        if ok { status?.photoChecksum = photo.map(CRC32.checksum); photoTries = 0 }
+        else if photoTries < 2 { sendPhoto() }
+        else { onRecord?(.error("control", step: "photo")) }
     }
 
     private func changeFailed(_ key: String, _ why: ChangeBox.Outcome) {
@@ -177,10 +231,13 @@ final class WatchConnection: NSObject {
         if request == openRequest, let app = opening {
             return finishOpening(outcome == 0 ? .shown(app.name) : outcome == 4 ? .asked(app.name) : .failed(app.name))
         }
+        if request == photoRequest { return photoEnded(outcome == 0) }
         guard let key = changes.answered(request) else { return }
         if let value { status?.controls[key]?.value = value }
         switch outcome {
-        case 0: failures[key] = nil
+        case 0: failures[key] = nil; if key == "face" { status?.faceState = .showing }
+        case 4: failures[key] = nil; status?.faceState = .asking
+        case 6: failures[key] = nil; status?.faceState = .installed
         case 1: status?.controls[key]?.allowed = false; changeFailed(key, .notAllowed)
         case 2: changeFailed(key, .unknown)
         default: changeFailed(key, .different)
@@ -239,7 +296,7 @@ final class WatchConnection: NSObject {
 
     /// Pulling down on a list: everything is asked for again, the lists of apps and tiles too.
     func refresh() async {
-        catalogAsked = .distantPast
+        catalogAsked = .distantPast; photoTries = 0
         sync()
         while isSyncing, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
     }
@@ -254,7 +311,7 @@ final class WatchConnection: NSObject {
     }
 
     #if DEBUG
-    func demo(_ s: WatchStatus, apps: [SeenApp], catalog: WatchCatalog) { status = s; self.apps = apps; self.catalog = catalog; version = 3; state = .connected; lastSynced = .now - 180 }
+    func demo(_ s: WatchStatus, apps: [SeenApp], catalog: WatchCatalog) { status = s; self.apps = apps; self.catalog = catalog; version = 4; state = .connected; lastSynced = .now - 180 }
     #endif
 
     // MARK: Connection
@@ -282,6 +339,7 @@ final class WatchConnection: NSObject {
         exchange = .none; answer = Data(); syncWanted = false; isFinding = false
         isSyncing = false; stall?.cancel()
         changes.disconnected(); rulesReported = false
+        unconfirmed = []; photoQueue = []; photoRequest = nil; photoProgress = nil; photoTries = 0
         if let app = opening { finishOpening(.failed(app.name)) }
     }
 
@@ -296,8 +354,10 @@ final class WatchConnection: NSObject {
     private var writeLimit: Int { min(watch?.maximumWriteValueLength(for: .withoutResponse) ?? 20, 500) }
     private var chunk: UInt16 { UInt16(max(17, writeLimit - 3)) }
 
-    private func send(_ d: Data) {
+    private func send(_ d: Data) { send(d, photo: false) }
+    private func send(_ d: Data, photo: Bool) {
         guard let watch, let control else { return }
+        unconfirmed.append(photo)
         watch.writeValue(d, for: control, type: .withResponse)
     }
 
@@ -366,7 +426,7 @@ final class WatchConnection: NSObject {
                     return ask(.listing)
                 }
                 status = WatchStatus(whole, received: .now); answers.save(whole, as: "status")
-                checkRules(); sendChanges()
+                checkRules(); sendChanges(); sendPhoto()
                 if isSyncing { return ask(.apps) }
                 exchange = .none; stall?.cancel()
                 if syncWanted { sync() }
@@ -487,6 +547,7 @@ extension WatchConnection: @preconcurrency CBPeripheralDelegate {
     }
 
     func peripheral(_ p: CBPeripheral, didWriteValueFor ch: CBCharacteristic, error: Error?) {
+        if !unconfirmed.isEmpty, unconfirmed.removeFirst(), photoProgress != nil { return error == nil ? nextPiece() : photoEnded(false) }
         if let error, exchange != .none { syncFailed(error.localizedDescription, code: "write") }
     }
 

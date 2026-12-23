@@ -17,11 +17,12 @@ enum Demo {
         s.app = "0.1.30"; s.model = "SM-L310"; s.battery = 72; s.clock = .now; s.received = .now; s.utcOffset = TimeZone.current.secondsFromGMT()
         s.alertsOn = true; s.callAudio = mode != "trouble"; s.media = true; s.shownOnWatch = mode != "trouble"
         s.lastAlert = .now - 240; s.lastCall = .now - 7200; s.lastMedia = .now - 1500; s.lastHeart = .now - 420; s.lastSteps = .now - 600
-        for (k, v) in ["media": "9,0,15,1", "ring": "5,0,7,1", "alert": "5,0,7,1", "dnd": "0,0,1,0", "bright": "140,1,255,0", "always": "1,0,1,0", "tilt": "1,0,1,0", "touch": "1,0,1,0"] { s.controls[k] = WatchControl(v) }
+        for (k, v) in ["media": "9,0,15,1", "ring": "5,0,7,1", "alert": "5,0,7,1", "dnd": "0,0,1,0", "bright": "140,1,255,0", "always": "1,0,1,0", "tilt": "1,0,1,0", "touch": "1,0,1,0", "face": "7,0,19,1", "tile": "7,0,31,1"] { s.controls[k] = WatchControl(v) }
+        s.faceState = mode == "trouble" ? .asking : .showing; s.photoChecksum = 0; s.tileAdded = mode != "trouble"
         return s
     }
 
-    static var channels: [Channel]? { isOn ? Channel.all(status, connected: true, version: 3) : nil }
+    static var channels: [Channel]? { isOn ? Channel.all(status, connected: true, version: 4) : nil }
 
     private static var catalog: WatchCatalog {
         func lines(_ kind: String, _ names: String) -> String { names.split(separator: ",").map { "\(kind)\t\($0)\t\($0)\n" }.joined() }

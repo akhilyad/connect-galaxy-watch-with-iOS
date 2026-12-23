@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioManager
 import android.provider.Settings
+import app.watchlink.tiles.Glance
 
 /**
  * Quick settings the iPhone app can see and change. Each one reports its real value, read back from the watch,
@@ -15,7 +16,7 @@ class Control(
 
 object Controls {
     /** What became of a change. The numbers are part of the protocol. */
-    enum class Outcome(val code: Int) { DONE(0), NOT_ALLOWED(1), UNKNOWN(2), DIFFERENT(3) }
+    enum class Outcome(val code: Int) { DONE(0), NOT_ALLOWED(1), UNKNOWN(2), DIFFERENT(3), ASKED(4), CHOOSE_ON_WATCH(6) }
     data class Result(val outcome: Outcome, val value: Int?)
 
     private fun audio(ctx: Context) = ctx.getSystemService(AudioManager::class.java)
@@ -48,12 +49,18 @@ object Controls {
         screen("always", "ambient_enabled"),
         screen("tilt", "ambient_tilt_to_wake"),
         screen("touch", "ambient_touch_to_wake"),
+        Control("tile", 0, Glance.ALL, { true }, { Glance.load(it) }, { c, v -> Glance.save(c, v) }),
     )
 
     /** For the status answer: "c.key" to "value,min,max,allowed". A value the watch won't tell is "-". */
-    fun lines(ctx: Context): List<Pair<String, String>> = all(ctx).map { c ->
+    fun lines(ctx: Context): List<Pair<String, String>> = face(ctx) + all(ctx).map { c ->
         val value = runCatching { c.read(ctx) }.getOrNull()
         "c.${c.key}" to "${value ?: "-"},${c.min},${c.max},${if (runCatching { c.allowed(ctx) }.getOrDefault(false)) 1 else 0}"
+    }
+
+    private fun face(ctx: Context): List<Pair<String, String>> {
+        val (choice, state) = Faces.state(ctx)
+        return listOf("c.face" to "${choice ?: "-"},0,${Faces.NAMES.size * Faces.COLOURS.size - 1},${if (Faces.supported(ctx)) 1 else 0}", "facestate" to state.word)
     }
 
     /** "key=value" to its two parts. Null when it is anything else. */
@@ -65,6 +72,7 @@ object Controls {
 
     fun set(ctx: Context, text: String): Result {
         val (key, wanted) = parse(text) ?: return Result(Outcome.UNKNOWN, null)
+        if (key == "face") return Faces.choose(ctx, wanted)
         val c = all(ctx).firstOrNull { it.key == key } ?: return Result(Outcome.UNKNOWN, null)
         return apply(wanted, c.min, c.max, runCatching { c.allowed(ctx) }.getOrDefault(false), { c.read(ctx) }, { c.write(ctx, it) }).also { LinkLog.log("setting $key: ${it.outcome}") }
     }

@@ -25,6 +25,12 @@ struct WatchStatus: Equatable {
     var controls: [String: WatchControl] = [:]
     /// The alert rules the watch holds. Nil for a watch app older than version 3.
     var rulesChecksum: UInt32?
+    /// Onyx's face on the watch. `asking` means the wearer still has to allow it, `installed` that only they can choose it.
+    enum FaceState: String { case none, showing, installed, asking }
+    var faceState = FaceState.none
+    /// The photo the watch holds, 0 for none. Nil for a watch app older than version 4.
+    var photoChecksum: UInt32?
+    var tileAdded = false
     var received = Date.distantPast
 
     init() {}
@@ -44,6 +50,8 @@ struct WatchStatus: Equatable {
         heartAllowed = on("heartok"); stepsAllowed = on("stepsok")
         lastHeart = date("lastheart"); lastSteps = date("laststeps")
         rulesChecksum = v["rulesum"].flatMap { UInt32($0) }
+        faceState = v["facestate"].flatMap(FaceState.init(rawValue:)) ?? .none
+        photoChecksum = v["photosum"].flatMap { UInt32($0) }; tileAdded = on("tileadded")
         for (k, text) in v where k.hasPrefix("c.") { controls[String(k.dropFirst(2))] = WatchControl(text) }
         self.received = received
     }

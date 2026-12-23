@@ -124,20 +124,6 @@ struct LinkNote: View {
     }
 }
 
-struct TilesPage: View {
-    @Environment(AppModel.self) private var model
-    @State private var search = ""
-    var body: some View {
-        Screen(title: Route.tiles.title) {
-            LinkNote(needs: 3)
-            Steps(title: "Choose tiles on the watch", steps: ["On the watch, swipe left past the last tile and tap Add tiles.", "To move one, touch and hold it, then drag it.", "To remove one, touch and hold it, then tap the minus sign."])
-            CatalogList(title: "Tiles you can add", items: model.watch.catalog.tiles, search: search)
-        }
-        .searchable(text: $search, prompt: "Search tiles")
-        .refreshable { await model.watch.refresh() }
-    }
-}
-
 struct AppsPage: View {
     @Environment(AppModel.self) private var model
     @State private var search = ""
@@ -162,24 +148,6 @@ struct AppsPage: View {
         case .failed(let n): "\(n) didn't open. Try again."
         }
         return Text(text).font(.subheadline.weight(.medium)).multilineTextAlignment(.center).padding(.horizontal, 22).padding(.vertical, 14).floating(24).padding(.horizontal, 20).padding(.bottom, 8)
-    }
-}
-
-struct FacesPage: View {
-    @Environment(AppModel.self) private var model
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                PageTitle("Watch faces").padding(.horizontal, 8).padding(.top, 20)
-                if let c = model.watch.catalog.current { Rows(title: "On the watch now") { Row(icon: "clock.fill", color: Badge.green, title: c.name) } }
-                Steps(title: "Change the face on the watch", steps: ["Touch and hold the watch face.", "Swipe left or right to the one you want.", "Tap it to use it, or tap Customize to change its colours."])
-                CatalogList(title: "Installed on the watch", items: model.watch.catalog.faces, search: "")
-            }
-            .padding(.horizontal, 16).padding(.bottom, 24)
-            .frame(maxWidth: 560).frame(maxWidth: .infinity)
-        }
-        .background(Theme.ground.ignoresSafeArea())
-        .refreshable { await model.watch.refresh() }
     }
 }
 

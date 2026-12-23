@@ -23,6 +23,15 @@ class HealthStoreTest {
         assertEquals("1000,2000,12\n", file("20261222/steps.csv").readText())
     }
 
+    @Test fun readsTodaysNumbersForTheTile() {
+        assertEquals(null, store.stepsToday()); assertEquals(null, store.lastHeart())
+        val t = day.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        store.addSteps(listOf(HealthStore.Steps(t - 5000, t - 1000, 90), HealthStore.Steps(t, t + 1000, 12), HealthStore.Steps(t + 1000, t + 2000, 30)))
+        store.addHeart(listOf(HealthStore.Heart(t, 72.0), HealthStore.Heart(t + 1, 80.5)))
+        assertEquals(42L, store.stepsToday())
+        assertEquals(81, store.lastHeart())
+    }
+
     @Test fun keepsTodayEvenWhenConfirmed() {
         store.addHeart(listOf(HealthStore.Heart(1000, 72.0)))
         store.prune(mapOf("20261222/hr.csv" to file("20261222/hr.csv").length()))
