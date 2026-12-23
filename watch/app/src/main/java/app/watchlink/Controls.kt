@@ -39,6 +39,9 @@ object Controls {
         Control("dnd", 0, 1, { notifications(it).isNotificationPolicyAccessGranted },
             { if (notifications(it).currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL) 1 else 0 },
             { c, v -> notifications(c).setInterruptionFilter(if (v == 1) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL) }),
+        Control("auto", 0, 1, { Settings.System.canWrite(it) },
+            { Settings.System.getInt(it.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, -1).takeIf { v -> v >= 0 } },
+            { c, v -> Settings.System.putInt(c.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, v) }),
         Control("bright", 1, 255, { Settings.System.canWrite(it) },
             { Settings.System.getInt(it.contentResolver, Settings.System.SCREEN_BRIGHTNESS, -1).takeIf { v -> v >= 0 } },
             { c, v ->

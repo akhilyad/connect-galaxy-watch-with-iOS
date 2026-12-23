@@ -235,7 +235,12 @@ final class WatchConnection: NSObject {
         guard let key = changes.answered(request) else { return }
         if let value { status?.controls[key]?.value = value }
         switch outcome {
-        case 0: failures[key] = nil; if key == "face" { status?.faceState = .showing }
+        case 0:
+            failures[key] = nil
+            if key == "face" { status?.faceState = .showing }
+            // Moving the slider ends automatic brightness on the watch, and switching it on moves the brightness.
+            if key == "bright" { status?.controls["auto"]?.value = 0 }
+            if key == "auto" { confirmSoon() }
         case 4: failures[key] = nil; status?.faceState = .asking
         case 6: failures[key] = nil; status?.faceState = .installed
         case 1: status?.controls[key]?.allowed = false; changeFailed(key, .notAllowed)

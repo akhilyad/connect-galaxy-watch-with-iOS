@@ -10,6 +10,7 @@ struct QuickPanelPage: View {
                                 Setting(key: "ring", title: "Ringtone volume", icon: "phone.fill", color: Badge.green, slider: true),
                                 Setting(key: "alert", title: "Notification volume", icon: "bell.fill", color: Badge.orange, slider: true)]
     private static let display = [Setting(key: "dnd", title: "Do Not Disturb", icon: "moon.fill", color: Badge.violet),
+                                  Setting(key: "auto", title: "Automatic brightness", icon: "sun.min.fill", color: Badge.orange),
                                   Setting(key: "bright", title: "Brightness", icon: "sun.max.fill", color: Badge.orange, slider: true),
                                   Setting(key: "always", title: "Always-on display", icon: "clock.fill", color: Badge.teal),
                                   Setting(key: "tilt", title: "Raise wrist to wake", icon: "hand.raised.fill", color: Badge.blue),
