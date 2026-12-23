@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "app.watchlink"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         applicationId = "app.watchlink"
         minSdk = 33
@@ -24,8 +24,9 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
 }
+
+kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
 
 dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
@@ -35,5 +36,9 @@ dependencies {
     implementation("androidx.wear.protolayout:protolayout-material:1.2.1")
     implementation("androidx.wear.protolayout:protolayout-expression:1.2.1")
     implementation("com.google.guava:guava:33.2.1-android")
+    implementation("androidx.wear.watchfacepush:watchfacepush:1.0.0")
+    implementation("androidx.wear.watchface:watchface-complications-data-source:1.2.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     testImplementation("junit:junit:4.13.2")
 }

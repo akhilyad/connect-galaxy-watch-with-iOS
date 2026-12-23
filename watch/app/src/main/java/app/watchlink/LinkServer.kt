@@ -36,6 +36,9 @@ class LinkServer(private val ctx: Context, private val log: (String) -> Unit) {
         val DATA: UUID = UUID.fromString("0b1f5c3a-7d2e-4a96-8c41-5e3a9d0f1a02")
         val STATUS: UUID = UUID.fromString("0b1f5c3a-7d2e-4a96-8c41-5e3a9d0f1a03")
         val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+        private val VERSION = "watchlink/4".toByteArray()
+        /** The part of a value a read asks for. Null when it starts past the end. */
+        fun readFrom(value: ByteArray, offset: Int): ByteArray? = if (offset in 0..value.size) value.copyOfRange(offset, value.size) else null
         private const val PAIRING_MS = 3 * 60_000L
         /** The running link, for the home screen's Pair button. */
         @Volatile var current: LinkServer? = null
@@ -45,6 +48,7 @@ class LinkServer(private val ctx: Context, private val log: (String) -> Unit) {
     private val ancs = AncsClient(ctx, log)
     private var server: BluetoothGattServer? = null
     private val io = Executors.newSingleThreadExecutor()
+    private val slow = Executors.newSingleThreadExecutor()
     private val sent = Semaphore(0)
     private val mtus = HashMap<String, Int>()
     @Volatile private var subscribed: BluetoothDevice? = null
@@ -131,7 +135,7 @@ class LinkServer(private val ctx: Context, private val log: (String) -> Unit) {
         dataChar.addDescriptor(BluetoothGattDescriptor(CCCD, BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE_ENCRYPTED))
         service.addCharacteristic(dataChar)
         service.addCharacteristic(BluetoothGattCharacteristic(STATUS,
-            BluetoothGattCharacteristic.PROPERTY_READ, BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED).also { it.value = "watchlink/2".toByteArray() })
+            BluetoothGattCharacteristic.PROPERTY_READ, BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED))
         srv.addService(service)
 
         val adv = manager.adapter.bluetoothLeAdvertiser ?: run { log("no advertiser"); return }
@@ -151,7 +155,7 @@ class LinkServer(private val ctx: Context, private val log: (String) -> Unit) {
         runCatching { server?.close() }
         ancs.shutdown()
         runCatching { ctx.unregisterReceiver(bondReceiver) }
-        io.shutdownNow()
+        io.shutdownNow(); slow.shutdown()
     }
 
     private val callback = object : BluetoothGattServerCallback() {
@@ -181,7 +185,21 @@ class LinkServer(private val ctx: Context, private val log: (String) -> Unit) {
             io.execute { runCatching { handle(device, value) }.onFailure { log("command failed: $it"); frame(device, 0x1F, 0, it.toString().toByteArray()) } }
         }
 
+        // Android answers no read by itself. An unanswered one blocks the iPhone's whole link until it gives up after 30 seconds.
+        override fun onCharacteristicReadRequest(device: BluetoothDevice, requestId: Int, offset: Int, c: BluetoothGattCharacteristic) =
+            answerRead(device, requestId, offset, if (c.uuid == STATUS) VERSION else null)
+
+        override fun onDescriptorReadRequest(device: BluetoothDevice, requestId: Int, offset: Int, d: BluetoothGattDescriptor) =
+            answerRead(device, requestId, offset, if (d.uuid == CCCD) byteArrayOf(if (subscribed?.address == device.address) 1 else 0, 0) else null)
+
         override fun onNotificationSent(device: BluetoothDevice, status: Int) { sent.release() }
+    }
+
+    private fun answerRead(device: BluetoothDevice, requestId: Int, offset: Int, value: ByteArray?) {
+        val part = value?.let { readFrom(it, offset) }
+        val status = when { value == null -> BluetoothGatt.GATT_READ_NOT_PERMITTED; part == null -> BluetoothGatt.GATT_INVALID_OFFSET; else -> BluetoothGatt.GATT_SUCCESS }
+        log("read answered status=$status")
+        server?.sendResponse(device, requestId, status, offset, part)
     }
 
     private fun handle(device: BluetoothDevice, cmd: ByteArray) {
@@ -197,6 +215,20 @@ class LinkServer(private val ctx: Context, private val log: (String) -> Unit) {
             }
             0x03 -> sendText(device, 0x15, Status.text(ctx), chunkIn(cmd))
             0x05 -> sendText(device, 0x17, SeenApps.lines(ctx), chunkIn(cmd))
+            0x06 -> sendText(device, 0x18, Catalog.text(ctx), chunkIn(cmd))
+            0x47 -> {
+                val text = String(cmd, 3, cmd.size - 3, Charsets.UTF_8)
+                fun answer(r: Controls.Result) = result(device, cmd, r.outcome.code, r.value)
+                // A face takes seconds to install. Other questions are answered meanwhile.
+                if (text.startsWith("face=")) slow.execute { val r = Controls.set(ctx, text); if (!io.isShutdown) io.execute { answer(r) } }
+                else answer(Controls.set(ctx, text))
+            }
+            0x48 -> result(device, cmd, Catalog.open(ctx, String(cmd, 3, cmd.size - 3, Charsets.UTF_8)).code, null)
+            0x49 -> Photo.piece(le16(cmd, 1), cmd.copyOfRange(3, cmd.size))
+            0x4A -> ByteBuffer.wrap(cmd, 3, 8).order(ByteOrder.LITTLE_ENDIAN).let { b ->
+                val ok = Photo.finish(ctx, b.int, b.int.toLong() and 0xFFFFFFFFL)
+                result(device, cmd, (if (ok) Controls.Outcome.DONE else Controls.Outcome.DIFFERENT).code, null)
+            }
             0x44 -> Rules.receive(ctx, cmd[1].toInt(), String(cmd, 2, cmd.size - 2, Charsets.UTF_8))
             0x45 -> FindWatch.set(ctx, cmd.getOrNull(1)?.toInt() == 1)
             0x46 -> ancs.restart()
@@ -222,6 +254,13 @@ class LinkServer(private val ctx: Context, private val log: (String) -> Unit) {
             }
         }
     }
+
+    /** Answers a change with the request number it came with: [number u16][outcome u8][value as text, or nothing]. */
+    private fun result(device: BluetoothDevice, cmd: ByteArray, code: Int, value: Int?) {
+        frame(device, 0x19, 0, byteArrayOf(cmd[1], cmd[2], code.toByte()) + value?.toString().orEmpty().toByteArray())
+    }
+
+    private fun le16(b: ByteArray, at: Int) = (b[at].toInt() and 0xFF) or ((b[at + 1].toInt() and 0xFF) shl 8)
 
     /** The packet size asked for in bytes 1 and 2 of a command. */
     private fun chunkIn(cmd: ByteArray) = if (cmd.size >= 3) ((cmd[1].toInt() and 0xFF) or ((cmd[2].toInt() and 0xFF) shl 8)).coerceIn(17, 500) else 17

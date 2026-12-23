@@ -34,4 +34,16 @@ object Reconnect {
     /** 1 s, 2 s, 4 s ... up to one minute. */
     fun delayMs(attempt: Int): Long = minOf(1000L shl attempt.coerceIn(0, 6), 60_000L)
     fun inBackground(attempt: Int) = attempt >= QUICK_TRIES
+
+    enum class Found { IPHONE, LOOK_AGAIN, OTHER }
+    /** After this many looks without an iPhone service, a new connection is opened. */
+    const val LOOKS = 8
+
+    /**
+     * What a list of Bluetooth services says about a device. Right after a connection the list can come back empty,
+     * and the remembered iPhone has shown its services before, so neither is proof of another device.
+     */
+    fun judge(apple: Boolean, services: Int, remembered: Boolean) =
+        if (apple) Found.IPHONE else if (remembered || services == 0) Found.LOOK_AGAIN else Found.OTHER
+    fun lookMs(look: Int): Long = minOf(delayMs(look), 15_000L)
 }

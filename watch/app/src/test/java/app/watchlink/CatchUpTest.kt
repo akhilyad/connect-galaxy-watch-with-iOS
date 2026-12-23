@@ -32,4 +32,21 @@ class CatchUpTest {
         assertFalse(CatchUp.missed("20261222T164700", null))
         assertFalse(CatchUp.missed("", "20261222T164700"))
     }
+
+    @Test fun aListSentAgainLaterIsNotRepeated() {
+        // Seen on the real iPhone: 245 old notifications, not marked as old, 25 seconds after connecting.
+        val c = CatchUp()
+        c.start(0)
+        (0 until 245).forEach { c.arrived(25_000L + it * 46) }
+        assertTrue(c.isRepeat(40_000, "20261223T120000", "20261223T140000"))
+        assertFalse("a really new one still alerts", c.isRepeat(40_000, "20261223T140100", "20261223T140000"))
+        assertFalse("nothing to compare with", c.isRepeat(40_000, "20261223T120000", ""))
+        assertFalse("long over", c.isRepeat(400_000, "20261223T120000", "20261223T140000"))
+    }
+
+    @Test fun aFewMessagesInARowAreNotAList() {
+        val c = CatchUp()
+        (0 until 7).forEach { c.arrived(it * 100L) }
+        assertFalse(c.isRepeat(800, "20261223T120000", "20261223T140000"))
+    }
 }

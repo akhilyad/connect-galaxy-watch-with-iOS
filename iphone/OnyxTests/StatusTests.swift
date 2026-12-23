@@ -13,6 +13,11 @@ final class StatusTests: XCTestCase {
         Channel.all(s, connected: connected, version: version, now: now).first { $0.kind == k }!
     }
 
+    func testMissingHealthPermissionIsExplained() {
+        XCTAssertTrue(HealthWriter.explain("Missing com.apple.developer.healthkit entitlement.").contains("installed"))
+        XCTAssertEqual(HealthWriter.explain("Something else"), "Something else")
+    }
+
     func testEverythingGood() {
         XCTAssertEqual(Channel.all(status(), connected: true, version: 2, now: now).map(\.level), [.good, .good, .good, .good])
         XCTAssertNil(status().lastCall)
@@ -31,6 +36,8 @@ final class StatusTests: XCTestCase {
         XCTAssertEqual(channel(.alerts, status(["shown": "0"])).summary, "Not showing")
         XCTAssertEqual(channel(.calls, status(["audio": "0"])).level, .warn)
         XCTAssertEqual(channel(.health, status(["lastheart": "1797900000000"])).summary, "Gone quiet")
+        XCTAssertEqual(channel(.health, status(["lastheart": "1797900000000", "charging": "1"])).summary, "On the charger")
+        XCTAssertEqual(channel(.health, status(["lastheart": "0", "laststeps": "0", "charging": "1"])).level, .good)
     }
 
     func testClock() {

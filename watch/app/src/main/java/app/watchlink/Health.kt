@@ -53,10 +53,15 @@ class HealthService : PassiveListenerService() {
         LinkLog.init(this)
         val boot = Instant.ofEpochMilli(System.currentTimeMillis() - SystemClock.elapsedRealtime())
         val store = Health.store(this)
-        store.addHeart(dataPoints.getData(DataType.HEART_RATE_BPM).map { HealthStore.Heart(it.getTimeInstant(boot).toEpochMilli(), it.value) })
-        store.addSteps(dataPoints.getData(DataType.STEPS).map {
+        val heart = dataPoints.getData(DataType.HEART_RATE_BPM).map { HealthStore.Heart(it.getTimeInstant(boot).toEpochMilli(), it.value) }
+        val steps = dataPoints.getData(DataType.STEPS).map {
             HealthStore.Steps(it.getStartInstant(boot).toEpochMilli(), it.getEndInstant(boot).toEpochMilli(), it.value)
-        })
+        }
+        store.addHeart(heart)
+        store.addSteps(steps)
+        // A bpm of 0 means the watch is not on a wrist.
+        if (heart.any { it.bpm > 0 }) Seen.mark(this, "hr.csv")
+        if (steps.any { it.count > 0 }) Seen.mark(this, "steps.csv")
     }
 
     override fun onPermissionLost() { LinkLog.init(this); LinkLog.log("health: permission was taken away") }

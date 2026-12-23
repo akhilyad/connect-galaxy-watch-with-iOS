@@ -7,8 +7,8 @@ struct HealthView: View {
     private var picked: HourHeart? { hour.flatMap { h in model.hourly.first { $0.hour == h } } }
 
     var body: some View {
-        Screen(title: "Health", light: Theme.body) {
-            Card(light: Theme.body) { VStack(alignment: .leading, spacing: 0) {
+        Screen(title: Route.health.title) {
+            Card { VStack(alignment: .leading, spacing: 0) {
                 Text("Heart rate").font(.headline)
                 if let h = model.heart {
                     let bpm = picked?.average ?? h.bpm
@@ -56,8 +56,8 @@ struct HealthView: View {
     private var heartChart: some View {
         Chart(model.hourly) { h in
             BarMark(x: .value("Hour", h.hour), yStart: .value("Lowest", h.low), yEnd: .value("Highest", h.high), width: .fixed(9))
-                .foregroundStyle(Theme.bodyBar.opacity(picked == nil || picked == h ? 1 : 0.4)).cornerRadius(4.5)
-            PointMark(x: .value("Hour", h.hour), y: .value("Average", h.average)).symbolSize(22).foregroundStyle(Theme.ground)
+                .foregroundStyle(Theme.body.opacity(picked == nil || picked == h ? 1 : 0.4)).cornerRadius(4.5)
+            PointMark(x: .value("Hour", h.hour), y: .value("Average", h.average)).symbolSize(22).foregroundStyle(Theme.card)
         }
         .chartYScale(domain: .automatic(includesZero: false))
         .dayAxes()
@@ -68,7 +68,7 @@ struct HealthView: View {
 
     private var stepChart: some View {
         Chart(model.stepHours) { h in
-            BarMark(x: .value("Hour", h.hour), y: .value("Steps", h.count), width: .fixed(9)).foregroundStyle(Theme.bodyBar).cornerRadius(4)
+            BarMark(x: .value("Hour", h.hour), y: .value("Steps", h.count), width: .fixed(9)).foregroundStyle(Theme.body).cornerRadius(4)
         }
         .dayAxes()
         .frame(height: 110)

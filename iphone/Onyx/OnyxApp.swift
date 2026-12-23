@@ -5,9 +5,14 @@ struct OnyxApp: App {
     @State private var model = AppModel()
     @Environment(\.scenePhase) private var phase
 
+    init() {
+        // The titles of the inner pages, as light as the ones above the docks.
+        UINavigationBar.appearance().largeTitleTextAttributes = [.font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: .systemFont(ofSize: 34, weight: .regular))]
+    }
+
     var body: some Scene {
         WindowGroup {
-            RootView().environment(model).preferredColorScheme(.dark).tint(.white)
+            RootView().environment(model).tint(Theme.ink)
                 .onChange(of: phase, initial: true) { _, now in model.scene(active: now == .active) }
         }
     }
@@ -26,7 +31,7 @@ final class AppModel {
     private(set) var history: [LogRecord] = []
     private(set) var problems: [LogRecord] = []
     var alertsToday: [LogRecord] { history.filter { Calendar.current.isDateInToday($0.at) } }
-    var rules = AlertRules.load() { didSet { if rules != oldValue { rules.save(); watch.sendRules(rules) } } }
+    var rules = AlertRules.load() { didSet { if rules != oldValue { rules.save(); watch.wantedRules = rules.checksum; watch.sendRules(rules); watch.confirmSoon() } } }
     var onboarded = UserDefaults.standard.bool(forKey: "onboarded") { didSet { UserDefaults.standard.set(onboarded, forKey: "onboarded") } }
 
     init() {
@@ -34,6 +39,8 @@ final class AppModel {
         watch.onNewReadings = { [weak self] in self?.newReadings() }
         watch.onRecord = { [weak self] in self?.record($0) }
         watch.onReady = { [weak self] in guard let self else { return }; self.watch.sendRules(self.rules) }
+        watch.wantedRules = rules.checksum
+        watch.onRulesDiffer = { [weak self] in guard let self else { return }; self.watch.sendRules(self.rules) }
         #if DEBUG
         if Demo.isOn { Demo.fill(self); return }
         #endif

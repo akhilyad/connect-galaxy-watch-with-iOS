@@ -21,6 +21,16 @@ struct WatchStatus: Equatable {
     var lastAlert: Date?, lastCall: Date?, lastMedia: Date?
     var heartAllowed = true, stepsAllowed = true
     var lastHeart: Date?, lastSteps: Date?
+    /// Quick settings by name. Empty for a watch app older than version 3.
+    var controls: [String: WatchControl] = [:]
+    /// The alert rules the watch holds. Nil for a watch app older than version 3.
+    var rulesChecksum: UInt32?
+    /// Onyx's face on the watch. `asking` means the wearer still has to allow it, `installed` that only they can choose it.
+    enum FaceState: String { case none, showing, installed, asking }
+    var faceState = FaceState.none
+    /// The photo the watch holds, 0 for none. Nil for a watch app older than version 4.
+    var photoChecksum: UInt32?
+    var tileAdded = false
     var received = Date.distantPast
 
     init() {}
@@ -39,6 +49,10 @@ struct WatchStatus: Equatable {
         lastAlert = date("lastalert"); lastCall = date("lastcall"); lastMedia = date("lastmedia")
         heartAllowed = on("heartok"); stepsAllowed = on("stepsok")
         lastHeart = date("lastheart"); lastSteps = date("laststeps")
+        rulesChecksum = v["rulesum"].flatMap { UInt32($0) }
+        faceState = v["facestate"].flatMap(FaceState.init(rawValue:)) ?? .none
+        photoChecksum = v["photosum"].flatMap { UInt32($0) }; tileAdded = on("tileadded")
+        for (k, text) in v where k.hasPrefix("c.") { controls[String(k.dropFirst(2))] = WatchControl(text) }
         self.received = received
     }
 }
@@ -105,6 +119,9 @@ struct Channel: Identifiable, Equatable {
         if !s.heartAllowed || !s.stepsAllowed {
             return Channel(kind: .health, level: .warn, summary: "Not allowed", detail: "Open WatchLink on the watch and allow heart rate and activity.", lastSeen: last)
         }
+        if s.charging, last.map({ now.timeIntervalSince($0) > 3600 }) ?? true {
+            return Channel(kind: .health, level: .good, summary: "On the charger", detail: "New readings start when the watch is back on the wrist.", fix: .sync, lastSeen: last)
+        }
         guard let last else { return Channel(kind: .health, level: .unknown, summary: "No reading yet", detail: "The first readings can take a while. The watch has to be on the wrist.", fix: .sync) }
         return now.timeIntervalSince(last) > 6 * 3600
             ? Channel(kind: .health, level: .warn, summary: "Gone quiet", detail: "No new reading for a while. Check that the watch is on the wrist and not in power saving.", fix: .sync, lastSeen: last)
@@ -113,6 +130,9 @@ struct Channel: Identifiable, Equatable {
 }
 
 extension WatchStatus {
+    /// The name on the box, for the Galaxy Watch7 this was made for.
+    var title: String { model.hasPrefix("SM-L30") || model.hasPrefix("SM-L31") ? "Galaxy Watch7" : "Galaxy Watch" }
+
     func last(_ k: Channel.Kind) -> Date? {
         switch k { case .alerts: lastAlert; case .calls: lastCall; case .music: lastMedia; case .health: [lastHeart, lastSteps].compactMap { $0 }.max() }
     }

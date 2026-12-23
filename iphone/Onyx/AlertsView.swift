@@ -1,13 +1,14 @@
 import SwiftUI
 
-struct AlertsView: View {
+struct NotificationsPage: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         @Bindable var model = model
-        Screen(title: "Alerts", light: .white.opacity(0.4)) {
-            if model.watch.version == 1 { Notice(text: "Install the newest WatchLink on the watch to use these settings.") }
-            Card(light: .white.opacity(0.4)) { VStack(alignment: .leading, spacing: 18) {
+        Screen(title: Route.notifications.title) {
+            LinkNote()
+            if model.watch.state == .connected, model.watch.rulesInStep == false { Text("Sending your choices to the watch.").note().padding(.horizontal, 20) }
+            Card { VStack(alignment: .leading, spacing: 18) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("\(model.alertsToday.count)").display(72).contentTransition(.numericText())
                     Text("today").font(.title3).foregroundStyle(Theme.quiet)
@@ -48,7 +49,7 @@ struct AlertsView: View {
                     ForEach(model.history.prefix(12)) { r in
                         if r.id != model.history.first?.id { Divide().padding(.leading, 46) }
                         HStack(spacing: 14) {
-                            Plate(icon: r.kindIcon, color: r.outcome == "blocked" ? Theme.bad : .white)
+                            RoundIcon(icon: r.kindIcon, color: r.outcome == "blocked" ? Badge.red : Badge.grey, size: 32)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(r.kindTitle)
                                 Text(r.outcomeTitle).font(.subheadline).foregroundStyle(r.outcome == "blocked" ? Theme.bad : Theme.quiet)
@@ -65,6 +66,7 @@ struct AlertsView: View {
         }
         .tint(Theme.good)
         .animation(Theme.spring, value: model.rules)
+        .refreshable { await model.watch.refresh() }
     }
 
     @ViewBuilder private func times(_ from: Binding<Int>, _ to: Binding<Int>) -> some View {
@@ -98,7 +100,7 @@ struct DayStrip: View {
         case shown, silent, off, hidden
         init(_ outcome: String?) { switch outcome { case "quiet": self = .silent; case "muted": self = .off; case "blocked": self = .hidden; default: self = .shown } }
         var title: String { switch self { case .shown: "shown"; case .silent: "silent"; case .off: "turned off"; case .hidden: "hidden" } }
-        var color: Color { switch self { case .shown: .white; case .silent, .off: Theme.quiet; case .hidden: Theme.bad } }
+        var color: Color { switch self { case .shown: Theme.ink; case .silent, .off: Theme.quiet; case .hidden: Theme.bad } }
         var height: CGFloat { switch self { case .shown, .hidden: 34; case .silent: 20; case .off: 8 } }
     }
 
@@ -118,7 +120,7 @@ struct DayStrip: View {
                 let unit = g.size.width / 1440, floor = g.size.height
                 ZStack(alignment: .topLeading) {
                     ForEach(Array(quiet.enumerated()), id: \.offset) { _, q in
-                        RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.10))
+                        RoundedRectangle(cornerRadius: 8).fill(Theme.pill)
                             .frame(width: max(2, (q.upperBound - q.lowerBound) * unit), height: floor)
                             .offset(x: q.lowerBound * unit)
                             .transition(.opacity)

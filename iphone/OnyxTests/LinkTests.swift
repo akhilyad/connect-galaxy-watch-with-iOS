@@ -42,6 +42,12 @@ final class LinkTests: XCTestCase {
         XCTAssertEqual(store.lines("20261222/hr.csv", from: first.end).lines, ["2000,80.0"])
     }
 
+    func testAnOldHeartReadingIsNotShownAsCurrent() {
+        let r = HeartReading(date: Date(timeIntervalSince1970: 0), bpm: 88.6)
+        XCTAssertEqual(r.current(at: Date(timeIntervalSince1970: 1799)), 89)
+        XCTAssertNil(r.current(at: Date(timeIntervalSince1970: 1800)))
+    }
+
     func testReadingsAreParsedAndThinned() {
         XCTAssertNil(ReadingStore.heart("1000,0"))
         XCTAssertNil(ReadingStore.steps("2000,1000,5"))

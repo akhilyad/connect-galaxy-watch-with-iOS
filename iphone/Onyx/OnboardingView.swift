@@ -5,7 +5,6 @@ struct OnboardingView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var step = Step.hello
-    private static let example = Channel.Kind.allCases.map { Channel(kind: $0, level: .good, summary: "", detail: "") }
     @State private var shareLog = true
 
     var body: some View {
@@ -16,21 +15,23 @@ struct OnboardingView: View {
                         .accessibilityLabel("Back").transition(.opacity)
                 }
                 ForEach(Step.allCases, id: \.self) { s in
-                    Capsule().fill(s.rawValue <= step.rawValue ? Color.white : Theme.line).frame(height: 4)
+                    Capsule().fill(s.rawValue <= step.rawValue ? Theme.ink : Theme.line).frame(height: 4)
                 }
             }
             .frame(height: 44)
             .accessibilityElement(children: .contain).accessibilityLabel("Step \(step.rawValue + 1) of \(Step.allCases.count)")
             ScrollView {
-                page.id(step).padding(.top, 26).padding(.bottom, 20).frame(maxWidth: .infinity, alignment: .leading)
+                page.id(step).padding(.top, step == .hello ? 0 : 26).padding(.bottom, 32).frame(maxWidth: .infinity, alignment: .leading)
                     .transition(still ? .opacity : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
             }
             .scrollBounceBehavior(.basedOnSize)
+            // Long text fades out above the button instead of being cut.
+            .mask { VStack(spacing: 0) { Color.black; LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 28) } }
             buttons.padding(.bottom, 14)
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: 560).frame(maxWidth: .infinity)
-        .background { Backdrop(light: Theme.good, center: step == .hello ? UnitPoint(x: 0.5, y: 0.31) : .topTrailing) }
+        .background(Theme.stage.ignoresSafeArea())
         .animation(Theme.spring, value: step)
         .animation(Theme.spring, value: model.watch.state)
         .sensoryFeedback(.success, trigger: model.watch.state) { _, now in now == .connected }
@@ -43,18 +44,7 @@ struct OnboardingView: View {
         switch step {
         case .hello:
             VStack(alignment: .leading, spacing: 18) {
-                VStack(spacing: 84) {
-                    WatchFace(size: 184).padding(.top, 50)
-                    HStack(spacing: 0) {
-                        ForEach(Self.example) { c in
-                            VStack(spacing: 8) { ChannelNode(kind: c.kind, level: .good, size: 48); Text(c.kind.title).font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7) }.frame(maxWidth: .infinity)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .strands(Self.example, fan: true)
-                .padding(.bottom, 22)
-                .accessibilityHidden(true)
+                WatchPicture(size: 190).frame(maxWidth: .infinity).accessibilityHidden(true)
                 title("Your Galaxy Watch, with this iPhone")
                 Text("Calls, messages and music go straight to the watch. Onyx shows whether they arrive, and helps when they don't.").note()
             }
@@ -65,13 +55,14 @@ struct OnboardingView: View {
                 title("Keep heart rate and steps")
                 Text("The watch measures them. Onyx can save them to Apple Health on this iPhone.").note()
                 if model.health.status == .on { Label("Saving to Apple Health", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.good) }
+                if let p = model.health.problem { Notice(text: p, level: .bad) }
             }
         case .log:
             VStack(alignment: .leading, spacing: 18) {
                 title("Let family help from afar")
                 Text("Onyx can keep a small online log of when the link works and what goes wrong.").note()
                 Card { Toggle(isOn: $shareLog) { Text("Share the log").font(.headline) }.tint(Theme.good) }
-                Text("It holds times, counts and errors. Messages, names, numbers and health readings are never in it. You can turn it off and delete it under Repair.").note()
+                Text("It holds times, counts and errors. Messages, names, numbers and health readings are never in it. You can turn it off and delete it in the settings.").note()
             }
         }
     }
@@ -132,7 +123,7 @@ struct PairingSteps: View {
 
     private func row(_ n: Int, _ title: String, _ text: String?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
-            Text("\(n)").display(36).foregroundStyle(Theme.good).frame(minWidth: 28, alignment: .leading)
+            Text("\(n)").display(30).foregroundStyle(Theme.quiet).frame(minWidth: 28, alignment: .leading)
             VStack(alignment: .leading, spacing: 6) {
                 Text(title).font(.headline).fixedSize(horizontal: false, vertical: true)
                 if let text { Text(text).note() }

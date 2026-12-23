@@ -1,6 +1,10 @@
 import Foundation
 
-struct HeartReading: Equatable { let date: Date; let bpm: Double }
+struct HeartReading: Equatable {
+    let date: Date; let bpm: Double
+    /// The number to show without its age, such as on the watch picture. Nil once it is too old to pass for the present.
+    func current(at now: Date = .now) -> Int? { now.timeIntervalSince(date) < 30 * 60 ? Int(bpm.rounded()) : nil }
+}
 struct HourHeart: Equatable, Identifiable { let hour: Int; let low, average, high: Double; var id: Int { hour } }
 struct HourSteps: Equatable, Identifiable { let hour: Int; let count: Int; var id: Int { hour } }
 struct StepReading: Equatable { let start: Date; let end: Date; let count: Int }

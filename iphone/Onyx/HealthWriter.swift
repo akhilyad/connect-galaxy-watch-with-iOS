@@ -23,9 +23,17 @@ final class HealthWriter {
 
     func askAccess() async {
         do { try await store.requestAuthorization(toShare: types, read: []); problem = nil }
-        catch { problem = error.localizedDescription }
+        catch { problem = Self.explain(error.localizedDescription) }
         refresh()
+        if status == .notAsked, problem == nil { problem = "Apple Health did not answer. Try again." }
         await saveNew()
+    }
+
+    /// Free install tools can leave the Apple Health permission out of the app. Then the system refuses without showing its own sheet.
+    nonisolated static func explain(_ message: String) -> String {
+        message.localizedCaseInsensitiveContains("entitlement")
+            ? "Apple Health can't be used with the way Onyx was installed. Readings still show in Onyx."
+            : message
     }
 
     /// Saves what has not been saved yet. Progress moves on only after Apple Health accepts a file's readings, and each sample

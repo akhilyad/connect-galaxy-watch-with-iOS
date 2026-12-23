@@ -50,8 +50,9 @@ object Status {
     fun battery(ctx: Context) = ctx.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
 
     private fun granted(ctx: Context, p: String) = if (ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED) 1 else 0
+    /** The files go once the iPhone has them, so the time of the last reading is also kept on its own. */
     private fun newest(ctx: Context, name: String) =
-        File(ctx.filesDir, "rec").listFiles().orEmpty().maxOfOrNull { File(it, name).lastModified() } ?: 0L
+        maxOf(Seen.at(ctx, name), File(ctx.filesDir, "rec").listFiles().orEmpty().maxOfOrNull { File(it, name).lastModified() } ?: 0L)
 
     fun text(ctx: Context): String {
         val now = System.currentTimeMillis()
@@ -67,7 +68,8 @@ object Status {
             "lastalert" to Seen.at(ctx, "alert"), "lastcall" to Seen.at(ctx, "call"), "lastmedia" to Seen.at(ctx, "media"), "lastreply" to Seen.at(ctx, "reply"),
             "heartok" to granted(ctx, Manifest.permission.BODY_SENSORS), "stepsok" to granted(ctx, Manifest.permission.ACTIVITY_RECOGNITION),
             "lastheart" to newest(ctx, "hr.csv"), "laststeps" to newest(ctx, "steps.csv"),
-        ).joinToString("") { "${it.first}=${it.second}\n" }
+            "rulesum" to Rules.checksum(ctx), "photosum" to Photo.checksum(ctx), "tileadded" to if (app.watchlink.tiles.Glance.isAdded(ctx)) 1 else 0,
+        ).plus(Controls.lines(ctx)).joinToString("") { "${it.first}=${it.second}\n" }
     }
 }
 

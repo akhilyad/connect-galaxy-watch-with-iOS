@@ -14,4 +14,7 @@ struct AlertRules: Codable, Equatable {
     var lines: [String] {
         ["rules\t1"] + muted.sorted().map { "mute\t\($0)" } + (quietOn && quietFrom != quietTo ? ["quiet\t\(quietFrom)\t\(quietTo)"] : [])
     }
+
+    /// What the watch reports once it holds exactly these rules.
+    var checksum: UInt32 { CRC32.checksum(Data(lines.map { $0 + "\n" }.joined().utf8)) }
 }

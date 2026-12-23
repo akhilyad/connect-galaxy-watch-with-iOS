@@ -5,3 +5,5 @@ local.properties
 iphone/Onyx/Info.plist
 iphone/Onyx/WatchLink.entitlements
 .DS_Store
+watch/app/src/main/assets/faces/
+__pycache__/
