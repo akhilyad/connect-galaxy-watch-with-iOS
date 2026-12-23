@@ -47,7 +47,7 @@ jobs:
             for s in "$@"; do
               xcrun simctl status_bar "$sim" override --batteryState charged --batteryLevel 100
               xcrun simctl launch --terminate-running-process "$sim" app.watchlink.Onyx -demo "${s%:*}" -screen "${s#*:}" >/dev/null
-              sleep 5
+              sleep 4
               xcrun simctl io "$sim" screenshot "$RUNNER_TEMP/shots/$prefix${s#*:}-${s%:*}.png"
             done
           }
@@ -56,10 +56,13 @@ jobs:
             SIM=$(find_sim "${want%=*}")
             xcrun simctl bootstatus "$SIM" -b >/dev/null
             xcrun simctl install "$SIM" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Onyx.app"
-            shoot "$SIM" "${want#*=}" good:link trouble:link good:alerts good:health good:repair good:hello good:pair
+            shoot "$SIM" "${want#*=}" good:watch trouble:watch trouble:link good:notifications good:quick good:tiles good:apps good:faces good:settings good:health good:hello good:pair
           done
+          xcrun simctl ui "$SIM" appearance dark
+          shoot "$SIM" dark- good:watch trouble:link good:notifications good:quick good:settings good:hello
+          xcrun simctl ui "$SIM" appearance light
           xcrun simctl ui "$SIM" content_size accessibility-large
-          shoot "$SIM" large- trouble:link good:alerts good:repair good:pair
+          shoot "$SIM" large- good:watch trouble:link good:quick good:settings good:pair
       - name: Build for iPhone
         run: |
           set -euo pipefail

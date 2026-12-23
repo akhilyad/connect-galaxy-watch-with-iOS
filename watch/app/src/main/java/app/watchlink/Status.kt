@@ -68,7 +68,8 @@ object Status {
             "lastalert" to Seen.at(ctx, "alert"), "lastcall" to Seen.at(ctx, "call"), "lastmedia" to Seen.at(ctx, "media"), "lastreply" to Seen.at(ctx, "reply"),
             "heartok" to granted(ctx, Manifest.permission.BODY_SENSORS), "stepsok" to granted(ctx, Manifest.permission.ACTIVITY_RECOGNITION),
             "lastheart" to newest(ctx, "hr.csv"), "laststeps" to newest(ctx, "steps.csv"),
-        ).joinToString("") { "${it.first}=${it.second}\n" }
+            "rulesum" to Rules.checksum(ctx),
+        ).plus(Controls.lines(ctx)).joinToString("") { "${it.first}=${it.second}\n" }
     }
 }
 

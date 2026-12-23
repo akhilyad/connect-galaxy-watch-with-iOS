@@ -21,6 +21,10 @@ struct WatchStatus: Equatable {
     var lastAlert: Date?, lastCall: Date?, lastMedia: Date?
     var heartAllowed = true, stepsAllowed = true
     var lastHeart: Date?, lastSteps: Date?
+    /// Quick settings by name. Empty for a watch app older than version 3.
+    var controls: [String: WatchControl] = [:]
+    /// The alert rules the watch holds. Nil for a watch app older than version 3.
+    var rulesChecksum: UInt32?
     var received = Date.distantPast
 
     init() {}
@@ -39,6 +43,8 @@ struct WatchStatus: Equatable {
         lastAlert = date("lastalert"); lastCall = date("lastcall"); lastMedia = date("lastmedia")
         heartAllowed = on("heartok"); stepsAllowed = on("stepsok")
         lastHeart = date("lastheart"); lastSteps = date("laststeps")
+        rulesChecksum = v["rulesum"].flatMap { UInt32($0) }
+        for (k, text) in v where k.hasPrefix("c.") { controls[String(k.dropFirst(2))] = WatchControl(text) }
         self.received = received
     }
 }
@@ -116,6 +122,9 @@ struct Channel: Identifiable, Equatable {
 }
 
 extension WatchStatus {
+    /// The name on the box, for the Galaxy Watch7 this was made for.
+    var title: String { model.hasPrefix("SM-L30") || model.hasPrefix("SM-L31") ? "Galaxy Watch7" : "Galaxy Watch" }
+
     func last(_ k: Channel.Kind) -> Date? {
         switch k { case .alerts: lastAlert; case .calls: lastCall; case .music: lastMedia; case .health: [lastHeart, lastSteps].compactMap { $0 }.max() }
     }

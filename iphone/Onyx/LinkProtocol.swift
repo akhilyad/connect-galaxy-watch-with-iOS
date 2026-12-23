@@ -9,12 +9,13 @@ enum LinkProtocol {
 
     static let version = CBUUID(string: "0B1F5C3A-7D2E-4A96-8C41-5E3A9D0F1A03")
 
-    static let list: UInt8 = 0x01, get: UInt8 = 0x02, status: UInt8 = 0x03, apps: UInt8 = 0x05
-    static let rules: UInt8 = 0x44, find: UInt8 = 0x45, restartAlerts: UInt8 = 0x46
+    static let list: UInt8 = 0x01, get: UInt8 = 0x02, status: UInt8 = 0x03, apps: UInt8 = 0x05, catalog: UInt8 = 0x06
+    static let rules: UInt8 = 0x44, find: UInt8 = 0x45, restartAlerts: UInt8 = 0x46, set: UInt8 = 0x47, open: UInt8 = 0x48
     static let synced: UInt8 = 0x41, contacts: UInt8 = 0x42, ack: UInt8 = 0x43
 
     enum Frame: Equatable {
         case fileData(Data), listing(Data), status(Data), apps(Data), end(total: Int, crc: UInt32), hint, error(String)
+        case catalog(Data), result(request: UInt16, outcome: UInt8, value: Int?)
 
         init?(_ d: Data) {
             let bytes = [UInt8](d)
@@ -29,6 +30,11 @@ enum LinkProtocol {
             case 0x14: self = .hint
             case 0x15: self = .status(body)
             case 0x17: self = .apps(body)
+            case 0x18: self = .catalog(body)
+            case 0x19:
+                guard body.count >= 3 else { return nil }
+                let b = [UInt8](body)
+                self = .result(request: UInt16(b[0]) | UInt16(b[1]) << 8, outcome: b[2], value: Int(String(decoding: b[3...], as: UTF8.self)))
             case 0x1F: self = .error(String(decoding: body, as: UTF8.self))
             default: return nil
             }
@@ -46,11 +52,14 @@ enum LinkProtocol {
         }
     }
 
-    /// LIST, STATUS and APPS: a code and the packet size to answer with.
+    /// LIST, STATUS, APPS and CATALOG: a code and the packet size to answer with.
     static func ask(_ command: UInt8, chunk: UInt16) -> Data { Data([command]) + chunk.littleEndianData }
 
     /// "watchlink/2" is 2. Version 1 watches have no status, events or alert rules.
     static func versionNumber(_ d: Data) -> Int { String(decoding: d, as: UTF8.self).split(separator: "/").last.flatMap { Int($0) } ?? 1 }
+
+    /// SET and OPEN: the request number comes back in the watch's answer.
+    static func request(_ command: UInt8, _ number: UInt16, _ text: String) -> Data { Data([command]) + number.littleEndianData + Data(text.utf8) }
 
     static func getCommand(name: String, offset: Int, length: Int, chunk: UInt16) -> Data {
         let n = Data(name.utf8)

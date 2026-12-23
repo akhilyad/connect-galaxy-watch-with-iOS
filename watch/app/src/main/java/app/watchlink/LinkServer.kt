@@ -36,7 +36,7 @@ class LinkServer(private val ctx: Context, private val log: (String) -> Unit) {
         val DATA: UUID = UUID.fromString("0b1f5c3a-7d2e-4a96-8c41-5e3a9d0f1a02")
         val STATUS: UUID = UUID.fromString("0b1f5c3a-7d2e-4a96-8c41-5e3a9d0f1a03")
         val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
-        private val VERSION = "watchlink/2".toByteArray()
+        private val VERSION = "watchlink/3".toByteArray()
         /** The part of a value a read asks for. Null when it starts past the end. */
         fun readFrom(value: ByteArray, offset: Int): ByteArray? = if (offset in 0..value.size) value.copyOfRange(offset, value.size) else null
         private const val PAIRING_MS = 3 * 60_000L
@@ -214,6 +214,9 @@ class LinkServer(private val ctx: Context, private val log: (String) -> Unit) {
             }
             0x03 -> sendText(device, 0x15, Status.text(ctx), chunkIn(cmd))
             0x05 -> sendText(device, 0x17, SeenApps.lines(ctx), chunkIn(cmd))
+            0x06 -> sendText(device, 0x18, Catalog.text(ctx), chunkIn(cmd))
+            0x47 -> Controls.set(ctx, String(cmd, 3, cmd.size - 3, Charsets.UTF_8)).let { result(device, cmd, it.outcome.code, it.value) }
+            0x48 -> result(device, cmd, Catalog.open(ctx, String(cmd, 3, cmd.size - 3, Charsets.UTF_8)).code, null)
             0x44 -> Rules.receive(ctx, cmd[1].toInt(), String(cmd, 2, cmd.size - 2, Charsets.UTF_8))
             0x45 -> FindWatch.set(ctx, cmd.getOrNull(1)?.toInt() == 1)
             0x46 -> ancs.restart()
@@ -238,6 +241,11 @@ class LinkServer(private val ctx: Context, private val log: (String) -> Unit) {
                 streamFile(device, file, offset, length, requestedChunk)
             }
         }
+    }
+
+    /** Answers a change with the request number it came with: [number u16][outcome u8][value as text, or nothing]. */
+    private fun result(device: BluetoothDevice, cmd: ByteArray, code: Int, value: Int?) {
+        frame(device, 0x19, 0, byteArrayOf(cmd[1], cmd[2], code.toByte()) + value?.toString().orEmpty().toByteArray())
     }
 
     /** The packet size asked for in bytes 1 and 2 of a command. */

@@ -23,6 +23,10 @@ data class Rules(val muted: Set<String> = emptySet(), val quietFrom: Int? = null
         private fun prefs(ctx: Context) = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
         fun load(ctx: Context) = parse(prefs(ctx).getString("rules", "").orEmpty())
 
+        /** Lets the iPhone see whether the watch really has the newest rules. */
+        fun checksum(text: String) = java.util.zip.CRC32().apply { update(text.toByteArray()) }.value
+        fun checksum(ctx: Context) = checksum(prefs(ctx).getString("rules", "").orEmpty())
+
         private val pending = StringBuilder()
         /** Ordered pieces: flag bit 0 starts a list, bit 1 ends it. */
         fun receive(ctx: Context, flag: Int, text: String) {

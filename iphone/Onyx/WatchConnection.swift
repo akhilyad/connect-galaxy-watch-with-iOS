@@ -14,6 +14,20 @@ final class WatchConnection: NSObject {
     /// What the watch last said about itself. Nil until it answers, and always nil for a watch app older than version 2.
     private(set) var status: WatchStatus?
     private(set) var apps: [SeenApp] = []
+    private(set) var catalog = WatchCatalog()
+    /// Changes the watch has not confirmed yet, and why the last one to a setting failed.
+    private(set) var changes: ChangeBox = UserDefaults.standard.data(forKey: "changes").flatMap { try? JSONDecoder().decode(ChangeBox.self, from: $0) } ?? ChangeBox() {
+        didSet { if changes != oldValue { UserDefaults.standard.set(try? JSONEncoder().encode(changes), forKey: "changes") } }
+    }
+    private(set) var failures: [String: ChangeBox.Outcome] = [:]
+    /// The app being opened on the watch, and what came of the last one.
+    private(set) var opening: WatchCatalog.Item?
+    private(set) var opened: Opened?
+    enum Opened: Equatable { case shown(String), asked(String), failed(String) }
+    /// Checksum of the rules chosen here, set by the app model.
+    var wantedRules: UInt32?
+    /// Called when the watch turns out to hold other rules than the ones chosen here.
+    var onRulesDiffer: (() -> Void)?
     /// 0 until known.
     private(set) var version = 0
     private(set) var isFinding = false
@@ -31,10 +45,14 @@ final class WatchConnection: NSObject {
     private var data: CBCharacteristic?
 
     /// The one question the watch is answering now. Answers carry no name, so there is only ever one.
-    private enum Exchange: Equatable { case none, status, apps, listing, file }
+    private enum Exchange: Equatable { case none, status, apps, catalog, listing, file }
     private var exchange = Exchange.none
     private var answer = Data()
     private var syncWanted = false
+    private let answers = AnswerStore()
+    private var openRequest: UInt16?
+    private var catalogAsked = Date.distantPast
+    private var rulesReported = false
     private var syncBegan = Date.now
     private var syncBytes = 0
     private var session: LogRecord?
@@ -56,6 +74,11 @@ final class WatchConnection: NSObject {
         #if DEBUG
         if Demo.isOn { return }
         #endif
+        // The last known state is on screen at once. Its age decides whether it still counts as current.
+        if let a = answers.load("status") { status = WatchStatus(a.data, received: a.at) }
+        if let a = answers.load("apps") { apps = SeenApp.parse(a.data) }
+        if let a = answers.load("catalog") { catalog = WatchCatalog(a.data) }
+        changes.disconnected()
         if Self.hasPairedBefore { start() }
     }
 
@@ -72,6 +95,7 @@ final class WatchConnection: NSObject {
         if let watch { central?.cancelPeripheralConnection(watch) }
         UserDefaults.standard.removeObject(forKey: Self.watchKey)
         reset(); watch = nil; problem = nil
+        answers.clear(); status = nil; apps = []; catalog = WatchCatalog(); changes = ChangeBox(); failures = [:]
         central?.stopScan()
         state = .notPaired
     }
@@ -106,6 +130,87 @@ final class WatchConnection: NSObject {
         LinkProtocol.pieces(command: LinkProtocol.rules, lines: rules.lines, limit: writeLimit).forEach(send)
     }
 
+    // MARK: Quick settings and apps
+
+    /// Changes a setting on the watch. Without a link it waits here and is sent on the next one.
+    func set(_ key: String, _ value: Int) {
+        failures[key] = nil
+        changes.want(key, value)
+        sendChanges()
+    }
+
+    /// What to show for a setting: the change under way, or else what the watch reported.
+    func value(_ key: String) -> Int? { changes.changes[key]?.value ?? status?.controls[key]?.value }
+
+    private func sendChanges() {
+        guard state == .connected, version >= 3 else { return }
+        for c in changes.due() {
+            send(LinkProtocol.request(LinkProtocol.set, c.request, "\(c.key)=\(c.value)"))
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(12))   // a file may be on its way first
+                guard let self, self.changes.changes.values.contains(where: { $0.request == c.request }) else { return }
+                if let key = self.changes.unanswered(c.request) { self.changeFailed(key, .silent) } else { self.sendChanges() }
+            }
+        }
+    }
+
+    private func changeFailed(_ key: String, _ why: ChangeBox.Outcome) {
+        failures[key] = why
+        onRecord?(.error(why == .notAllowed ? "refused" : "control", step: key))
+    }
+
+    func open(_ app: WatchCatalog.Item) {
+        guard state == .connected, version >= 3 else { return }
+        let r = changes.nextRequest()
+        opening = app; opened = nil; openRequest = r
+        send(LinkProtocol.request(LinkProtocol.open, r, app.id))
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(12))
+            guard let self, self.openRequest == r else { return }
+            self.finishOpening(.failed(app.name)); self.onRecord?(.error("control", step: "open"))
+        }
+    }
+
+    private func finishOpening(_ o: Opened) { opened = o; opening = nil; openRequest = nil }
+
+    private func handleResult(_ request: UInt16, _ outcome: UInt8, _ value: Int?) {
+        if request == openRequest, let app = opening {
+            return finishOpening(outcome == 0 ? .shown(app.name) : outcome == 4 ? .asked(app.name) : .failed(app.name))
+        }
+        guard let key = changes.answered(request) else { return }
+        if let value { status?.controls[key]?.value = value }
+        switch outcome {
+        case 0: failures[key] = nil
+        case 1: status?.controls[key]?.allowed = false; changeFailed(key, .notAllowed)
+        case 2: changeFailed(key, .unknown)
+        default: changeFailed(key, .different)
+        }
+    }
+
+    /// False while the watch still holds older rules. Nil when it can't tell.
+    var rulesInStep: Bool? { guard let have = status?.rulesChecksum, let wantedRules else { return nil }; return have == wantedRules }
+
+    private var confirm: Task<Void, Never>?
+    /// Asks for the watch's state once the person has stopped changing things.
+    func confirmSoon() {
+        confirm?.cancel()
+        confirm = Task { [weak self] in try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled { self?.checkStatus() } }
+    }
+
+    private func checkRules() {
+        guard rulesInStep == false else { rulesReported = false; return }
+        if rulesReported { return }
+        rulesReported = true
+        onRulesDiffer?()
+        // Ask again soon. Rules that still differ then are noted for the log.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3)); self?.checkStatus()
+            try? await Task.sleep(for: .seconds(8))
+            guard let self, self.state == .connected, self.rulesInStep == false else { return }
+            self.onRecord?(.error("control", step: "rules"))   // tried again on the next link or change
+        }
+    }
+
     func find(_ on: Bool) {
         guard state == .connected, version >= 2 else { return }
         send(Data([LinkProtocol.find, on ? 1 : 0]))
@@ -126,10 +231,17 @@ final class WatchConnection: NSObject {
     }
 
     private func ask(_ what: Exchange) {
-        let command: UInt8 = switch what { case .status: LinkProtocol.status; case .apps: LinkProtocol.apps; default: LinkProtocol.list }
+        let command: UInt8 = switch what { case .status: LinkProtocol.status; case .apps: LinkProtocol.apps; case .catalog: LinkProtocol.catalog; default: LinkProtocol.list }
         exchange = what; answer = Data()
         send(LinkProtocol.ask(command, chunk: chunk))
         watchForStall()
+    }
+
+    /// Pulling down on a list: everything is asked for again, the lists of apps and tiles too.
+    func refresh() async {
+        catalogAsked = .distantPast
+        sync()
+        while isSyncing, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
     }
 
     func syncIfDue() {
@@ -142,7 +254,7 @@ final class WatchConnection: NSObject {
     }
 
     #if DEBUG
-    func demo(_ s: WatchStatus, apps: [SeenApp]) { status = s; self.apps = apps; version = 2; state = .connected; lastSynced = .now - 180 }
+    func demo(_ s: WatchStatus, apps: [SeenApp], catalog: WatchCatalog) { status = s; self.apps = apps; self.catalog = catalog; version = 3; state = .connected; lastSynced = .now - 180 }
     #endif
 
     // MARK: Connection
@@ -169,6 +281,8 @@ final class WatchConnection: NSObject {
         control = nil; data = nil; versionCharacteristic = nil; queue = []; current = nil; received = Data()
         exchange = .none; answer = Data(); syncWanted = false; isFinding = false
         isSyncing = false; stall?.cancel()
+        changes.disconnected(); rulesReported = false
+        if let app = opening { finishOpening(.failed(app.name)) }
     }
 
     private func setupFailed(_ message: String) {
@@ -188,7 +302,7 @@ final class WatchConnection: NSObject {
     }
 
     private func syncFailed(_ message: String, code: String = "transfer") {
-        let step = switch exchange { case .none: "write"; case .status: "status"; case .apps: "apps"; case .listing: "list"; case .file: "file" }
+        let step = switch exchange { case .none: "write"; case .status: "status"; case .apps: "apps"; case .catalog: "catalog"; case .listing: "list"; case .file: "file" }
         onRecord?(.error(code, step: step))
         if isSyncing { onRecord?(.sync(began: syncBegan, bytes: syncBytes, ok: false)) }
         exchange = .none; answer = Data(); queue = []; current = nil; received = Data(); isSyncing = false; stall?.cancel()
@@ -230,7 +344,8 @@ final class WatchConnection: NSObject {
     private func handle(_ frame: LinkProtocol.Frame) {
         switch frame {
         case .hint: sync()
-        case .status(let d), .apps(let d): answer.append(d); watchForStall()
+        case .status(let d), .apps(let d), .catalog(let d): answer.append(d); watchForStall()
+        case .result(let request, let outcome, let value): handleResult(request, outcome, value)
         case .error(let text): if isSyncing { syncFailed("The watch reported a problem: \(text)") }
         case .listing(let d): answer.append(d); watchForStall()
         case .fileData(let d): received.append(d); watchForStall()
@@ -238,10 +353,20 @@ final class WatchConnection: NSObject {
             let whole = answer
             switch exchange {
             case .none: return
-            case .status, .apps:
+            case .status, .apps, .catalog:
                 guard whole.count == total, CRC32.checksum(whole) == crc else { return syncFailed("An answer arrived damaged.") }
-                if exchange == .apps { apps = SeenApp.parse(whole); return ask(.listing) }
-                status = WatchStatus(whole, received: .now)
+                if exchange == .apps {
+                    apps = SeenApp.parse(whole); answers.save(whole, as: "apps")
+                    // Installed apps rarely change, so once an hour is enough.
+                    guard version >= 3, Date.now.timeIntervalSince(catalogAsked) > 3600 else { return ask(.listing) }
+                    return ask(.catalog)
+                }
+                if exchange == .catalog {
+                    catalog = WatchCatalog(whole); catalogAsked = .now; answers.save(whole, as: "catalog")
+                    return ask(.listing)
+                }
+                status = WatchStatus(whole, received: .now); answers.save(whole, as: "status")
+                checkRules(); sendChanges()
                 if isSyncing { return ask(.apps) }
                 exchange = .none; stall?.cancel()
                 if syncWanted { sync() }
@@ -356,6 +481,7 @@ extension WatchConnection: @preconcurrency CBPeripheralDelegate {
         problem = nil; state = .connected
         let s = LogRecord.session(); session = s; onRecord?(s)
         sync()
+        sendChanges()
         sendContacts()
         onReady?()
     }
