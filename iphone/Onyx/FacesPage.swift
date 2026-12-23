@@ -43,7 +43,7 @@ struct FacesPage: View {
     private var faces: some View {
         Card(padding: 16) {
             VStack(spacing: 20) {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 18) {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)], spacing: 18) {
                     ForEach(OnyxFace.allCases) { f in
                         Button { choose(f) } label: { tile(f) }
                             .buttonStyle(PressStyle())
@@ -80,7 +80,7 @@ struct FacesPage: View {
                 .overlay { if choice?.face == f { Circle().strokeBorder(Theme.ink, lineWidth: 2.5) } }
                 .frame(maxWidth: 170)
             Text(f.title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink)
-            Text(choice?.face == f ? caption : " ").font(.footnote).foregroundStyle(Theme.quiet).contentTransition(.opacity)
+            Text(choice?.face == f ? caption : " ").font(.footnote).foregroundStyle(Theme.quiet).multilineTextAlignment(.center).contentTransition(.opacity)
         }
         .frame(maxWidth: .infinity)
     }
