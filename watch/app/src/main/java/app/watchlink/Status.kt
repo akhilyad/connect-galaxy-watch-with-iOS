@@ -50,8 +50,9 @@ object Status {
     fun battery(ctx: Context) = ctx.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
 
     private fun granted(ctx: Context, p: String) = if (ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED) 1 else 0
+    /** The files go once the iPhone has them, so the time of the last reading is also kept on its own. */
     private fun newest(ctx: Context, name: String) =
-        File(ctx.filesDir, "rec").listFiles().orEmpty().maxOfOrNull { File(it, name).lastModified() } ?: 0L
+        maxOf(Seen.at(ctx, name), File(ctx.filesDir, "rec").listFiles().orEmpty().maxOfOrNull { File(it, name).lastModified() } ?: 0L)
 
     fun text(ctx: Context): String {
         val now = System.currentTimeMillis()

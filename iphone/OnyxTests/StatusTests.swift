@@ -36,6 +36,8 @@ final class StatusTests: XCTestCase {
         XCTAssertEqual(channel(.alerts, status(["shown": "0"])).summary, "Not showing")
         XCTAssertEqual(channel(.calls, status(["audio": "0"])).level, .warn)
         XCTAssertEqual(channel(.health, status(["lastheart": "1797900000000"])).summary, "Gone quiet")
+        XCTAssertEqual(channel(.health, status(["lastheart": "1797900000000", "charging": "1"])).summary, "On the charger")
+        XCTAssertEqual(channel(.health, status(["lastheart": "0", "laststeps": "0", "charging": "1"])).level, .good)
     }
 
     func testClock() {

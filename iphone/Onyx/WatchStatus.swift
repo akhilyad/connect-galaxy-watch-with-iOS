@@ -105,6 +105,9 @@ struct Channel: Identifiable, Equatable {
         if !s.heartAllowed || !s.stepsAllowed {
             return Channel(kind: .health, level: .warn, summary: "Not allowed", detail: "Open WatchLink on the watch and allow heart rate and activity.", lastSeen: last)
         }
+        if s.charging, last.map({ now.timeIntervalSince($0) > 3600 }) ?? true {
+            return Channel(kind: .health, level: .good, summary: "On the charger", detail: "New readings start when the watch is back on the wrist.", fix: .sync, lastSeen: last)
+        }
         guard let last else { return Channel(kind: .health, level: .unknown, summary: "No reading yet", detail: "The first readings can take a while. The watch has to be on the wrist.", fix: .sync) }
         return now.timeIntervalSince(last) > 6 * 3600
             ? Channel(kind: .health, level: .warn, summary: "Gone quiet", detail: "No new reading for a while. Check that the watch is on the wrist and not in power saving.", fix: .sync, lastSeen: last)
