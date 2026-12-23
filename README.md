@@ -44,14 +44,14 @@ You need the watch, the iPhone, and a computer with
 
 ### 1. Install WatchLink on the watch
 
-Download [`WatchLink-watch.apk`](https://github.com/akhilyad/connect-galaxy-watch-with-iOS/releases/latest/download/WatchLink-watch.apk).
+Download the WatchLink file, ending in `.apk`, from the [latest release](https://github.com/akhilyad/connect-galaxy-watch-with-iOS/releases/latest).
 On the watch, turn on **Developer options** and **Wireless debugging**. Then, with
 the addresses and code the watch shows:
 
 ```bash
 adb pair <watch-ip>:<pairing-port>
 adb connect <watch-ip>:<port>
-adb install -r WatchLink-watch.apk
+adb install -r <downloaded-file>.apk
 ```
 
 ### 2. Pair the iPhone
@@ -70,7 +70,7 @@ Notifications, calls and music now go to the watch. You can stop here.
 
 ### 3. Add Onyx to the iPhone (optional)
 
-Download [`Onyx-iphone.ipa`](https://github.com/akhilyad/connect-galaxy-watch-with-iOS/releases/latest/download/Onyx-iphone.ipa).
+Download the Onyx file, ending in `.ipa`, from the [latest release](https://github.com/akhilyad/connect-galaxy-watch-with-iOS/releases/latest).
 It isn't signed for a real iPhone, so install it with a tool that signs it with your
 Apple Account.
 [iloader](https://github.com/nab138/iloader) 2.4.5 has worked. Then open Onyx, tap
